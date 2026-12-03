@@ -17,6 +17,7 @@ import {
   User,
   Building2,
   RotateCcw,
+  Search,
 } from 'lucide-react';
 import {
   AcademicGrade,
@@ -179,6 +180,8 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // ==========================================================================
   // 4. FORUM DISKUSI STATE
   // ==========================================================================
+  const [forumSearch, setForumSearch] = useState('');
+  const [forumSubjectFilter, setForumSubjectFilter] = useState('Semua');
   const [showNewThread, setShowNewThread] = useState(false);
   const [threadForm, setThreadForm] = useState({
     title: '',
@@ -361,7 +364,14 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // ==========================================================================
   // 7. PENGATURAN SEKOLAH & PROFIL STATE
   // ==========================================================================
-  const [settingsTab, setSettingsTab] = useState<'profil' | 'sekolah'>('sekolah');
+  const [settingsTab, setSettingsTab] = useState<'profil' | 'sekolah'>(canAdmin ? 'sekolah' : 'profil');
+
+  useEffect(() => {
+    if (!canAdmin && settingsTab === 'sekolah') {
+      setSettingsTab('profil');
+    }
+  }, [canAdmin, settingsTab]);
+
   const [profileForm, setProfileForm] = useState({
     name: user.name,
     email: user.email,
@@ -844,51 +854,53 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
-                <th className="py-3 px-4">Hari</th>
-                <th className="py-3 px-4">Jam Pelajaran</th>
-                <th className="py-3 px-4">Mata Pelajaran</th>
-                <th className="py-3 px-4">Kelas & Ruang</th>
-                <th className="py-3 px-4">Guru Pengampu</th>
-                {user.role === 'admin' && <th className="py-3 px-4 text-right">Aksi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredSch.map((s) => (
-                <tr key={s.id} className="hover:bg-emerald-50/30">
-                  <td className="py-3.5 px-4 font-bold text-emerald-800">{s.day}</td>
-                  <td className="py-3.5 px-4 font-mono tabular-nums text-slate-700">
-                    {s.startTime} – {s.endTime} WIB
-                  </td>
-                  <td className="py-3.5 px-4 font-bold text-slate-900">{s.subjectName}</td>
-                  <td className="py-3.5 px-4 text-slate-700">
-                    <span className="font-semibold text-emerald-700">{s.className}</span> · {s.room}
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-600">{s.teacherName}</td>
-                  {user.role === 'admin' && (
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await apiFetch(`/api/schedules/${s.id}`, { method: 'DELETE', headers });
-                          if (res.ok) {
-                            await onRefresh();
-                            notify('Jadwal pelajaran dihapus.');
-                          }
-                        }}
-                        className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
-                        title="Hapus Jadwal"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                  <th className="py-3 px-4">Hari</th>
+                  <th className="py-3 px-4">Jam Pelajaran</th>
+                  <th className="py-3 px-4">Mata Pelajaran</th>
+                  <th className="py-3 px-4">Kelas & Ruang</th>
+                  <th className="py-3 px-4">Guru Pengampu</th>
+                  {user.role === 'admin' && <th className="py-3 px-4 text-right">Aksi</th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredSch.map((s) => (
+                  <tr key={s.id} className="hover:bg-emerald-50/30">
+                    <td className="py-3.5 px-4 font-bold text-emerald-800 whitespace-nowrap">{s.day}</td>
+                    <td className="py-3.5 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {s.startTime} – {s.endTime} WIB
+                    </td>
+                    <td className="py-3.5 px-4 font-bold text-slate-900">{s.subjectName}</td>
+                    <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">
+                      <span className="font-semibold text-emerald-700">{s.className}</span> · {s.room}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-600">{s.teacherName}</td>
+                    {user.role === 'admin' && (
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await apiFetch(`/api/schedules/${s.id}`, { method: 'DELETE', headers });
+                            if (res.ok) {
+                              await onRefresh();
+                              notify('Jadwal pelajaran dihapus.');
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Hapus Jadwal"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {showAddSchedule && (
@@ -985,6 +997,17 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   }
 
   if (mode === 'forum') {
+    const filteredForums = forums.filter((th) => {
+      const matchSub = forumSubjectFilter === 'Semua' || th.subjectName === forumSubjectFilter;
+      const q = forumSearch.trim().toLowerCase();
+      const matchQ =
+        !q ||
+        th.title.toLowerCase().includes(q) ||
+        th.content.toLowerCase().includes(q) ||
+        th.authorName.toLowerCase().includes(q);
+      return matchSub && matchQ;
+    });
+
     return (
       <div className="space-y-5">
         <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1004,92 +1027,133 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           </button>
         </div>
 
-        <div className="space-y-4">
-          {forums.map((th) => (
-            <div key={th.id} className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
-              <div>
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="font-bold text-emerald-700">
-                    {th.subjectName} · {th.className}
-                  </span>
-                  <span>{th.createdAt}</span>
-                </div>
-                <h3 className="text-base font-bold text-slate-900 mt-1">{th.title}</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Oleh: <span className="font-semibold text-slate-700">{th.authorName}</span> ({th.authorRole.toUpperCase()})
-                </p>
-                <p className="text-sm text-slate-700 mt-2.5 leading-relaxed">{th.content}</p>
-              </div>
+        {/* Filter & Search Bar Forum */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="relative flex-1 sm:max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={forumSearch}
+              onChange={(e) => setForumSearch(e.target.value)}
+              placeholder="Cari topik diskusi, pertanyaan, atau nama guru/siswa..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500 whitespace-nowrap">Mata Pelajaran:</span>
+            <select
+              value={forumSubjectFilter}
+              onChange={(e) => setForumSubjectFilter(e.target.value)}
+              className="flex-1 sm:flex-none px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+            >
+              <option value="Semua">Semua Mata Pelajaran ({forums.length})</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <div className="flex items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => handleLikeThread(th.id)}
-                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 flex items-center gap-1.5 cursor-pointer tabular-nums"
-                  >
-                    <ThumbsUp className="w-3.5 h-3.5" />
-                    <span>{th.likes} Apresiasi</span>
-                  </button>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {th.replies.length} Balasan Diskusi
-                  </span>
+        <div className="space-y-4">
+          {filteredForums.length === 0 ? (
+            <div className="bg-white rounded-2xl p-10 border border-slate-200/80 text-center text-xs text-slate-500">
+              Belum ada topik diskusi yang sesuai dengan pencarian Anda. Klik "Buat Topik Diskusi" untuk memulai diskusi baru.
+            </div>
+          ) : (
+            filteredForums.map((th) => (
+              <div key={th.id} className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="font-bold text-emerald-700">
+                      {th.subjectName} · {th.className}
+                    </span>
+                    <span>{th.createdAt}</span>
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900 mt-1">{th.title}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Oleh: <span className="font-semibold text-slate-700">{th.authorName}</span> ({th.authorRole.toUpperCase()})
+                  </p>
+                  <p className="text-sm text-slate-700 mt-2.5 leading-relaxed">{th.content}</p>
                 </div>
-                {(canTeach || canAdmin) && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await apiFetch(`/api/forums/${th.id}`, { method: 'DELETE', headers });
-                      if (res.ok) {
-                        await onRefresh();
-                        notify('Topik diskusi dihapus.');
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => handleLikeThread(th.id)}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 flex items-center gap-1.5 cursor-pointer tabular-nums"
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                      <span>{th.likes} Apresiasi</span>
+                    </button>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {th.replies.length} Balasan Diskusi
+                    </span>
+                  </div>
+                  {(canTeach || canAdmin) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await apiFetch(`/api/forums/${th.id}`, { method: 'DELETE', headers });
+                        if (res.ok) {
+                          await onRefresh();
+                          notify('Topik diskusi dihapus.');
+                        }
+                      }}
+                      className="text-xs text-red-600 hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Topik</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Replies List */}
+                {th.replies.length > 0 && (
+                  <div className="space-y-2.5 pl-3 sm:pl-4 border-l border-slate-200">
+                    {th.replies.map((rep) => (
+                      <div key={rep.id} className="p-3 rounded-xl bg-slate-50 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500 mb-1">
+                          <span className="font-bold text-slate-800">
+                            {rep.authorName} ({rep.authorRole.toUpperCase()})
+                          </span>
+                          <span>{rep.createdAt}</span>
+                        </div>
+                        <p className="text-slate-700 leading-relaxed">{rep.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add Reply Box */}
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={replyInputs[th.id] || ''}
+                    onChange={(e) => setReplyInputs({ ...replyInputs, [th.id]: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSendReply(th.id);
                       }
                     }}
-                    className="text-xs text-red-600 hover:underline flex items-center gap-1 cursor-pointer"
+                    placeholder="Tulis tanggapan atau jawaban diskusi yang santun..."
+                    className="flex-1 min-w-0 px-3.5 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSendReply(th.id)}
+                    className="px-4 py-2 rounded-xl bg-[#065F46] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus Topik</span>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Kirim</span>
                   </button>
-                )}
-              </div>
-
-              {/* Replies List */}
-              {th.replies.length > 0 && (
-                <div className="space-y-2.5 pl-4 border-l border-slate-200">
-                  {th.replies.map((rep) => (
-                    <div key={rep.id} className="p-3 rounded-xl bg-slate-50 text-xs">
-                      <div className="flex items-center justify-between text-slate-500 mb-1">
-                        <span className="font-bold text-slate-800">
-                          {rep.authorName} ({rep.authorRole.toUpperCase()})
-                        </span>
-                        <span>{rep.createdAt}</span>
-                      </div>
-                      <p className="text-slate-700 leading-relaxed">{rep.content}</p>
-                    </div>
-                  ))}
                 </div>
-              )}
-
-              {/* Add Reply Box */}
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="text"
-                  value={replyInputs[th.id] || ''}
-                  onChange={(e) => setReplyInputs({ ...replyInputs, [th.id]: e.target.value })}
-                  placeholder="Tulis tanggapan atau jawaban diskusi yang santun..."
-                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleSendReply(th.id)}
-                  className="px-4 py-2 rounded-xl bg-[#065F46] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Kirim</span>
-                </button>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
 
         {showNewThread && (
@@ -1303,7 +1367,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
               {([
                 { id: 'nilai', label: 'Laporan Nilai Akademik' },
                 { id: 'absensi', label: 'Laporan Kehadiran Siswa' },
@@ -1342,9 +1406,9 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
         </div>
 
         {/* Official Printable Kop Surat Madrasah Document */}
-        <div className="bg-white rounded-2xl p-8 border border-slate-200/80 shadow-xs space-y-6">
+        <div className="bg-white rounded-2xl p-5 sm:p-8 border border-slate-200/80 shadow-xs space-y-6">
           {/* Kop Surat Resmi */}
-          <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between gap-6">
+          <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-6">
             <MadrasahLogo logoUrl={settings.logoUrl} size="lg" />
             <div className="text-center flex-1">
               <div className="text-xs font-bold tracking-wider text-emerald-800 uppercase">
@@ -1376,100 +1440,106 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           </div>
 
           {reportType === 'nilai' && (
-            <table className="w-full text-left border-collapse border border-slate-300 text-xs">
-              <thead>
-                <tr className="bg-emerald-900 text-white">
-                  <th className="border border-slate-300 py-2 px-3">No</th>
-                  <th className="border border-slate-300 py-2 px-3">NISN</th>
-                  <th className="border border-slate-300 py-2 px-3">Nama Siswa</th>
-                  <th className="border border-slate-300 py-2 px-3">Kelas</th>
-                  <th className="border border-slate-300 py-2 px-3">Mata Pelajaran</th>
-                  <th className="border border-slate-300 py-2 px-3 text-right">Tugas</th>
-                  <th className="border border-slate-300 py-2 px-3 text-right">UH</th>
-                  <th className="border border-slate-300 py-2 px-3 text-right">UTS</th>
-                  <th className="border border-slate-300 py-2 px-3 text-right">UAS</th>
-                  <th className="border border-slate-300 py-2 px-3 text-right">Nilai Akhir</th>
-                  <th className="border border-slate-300 py-2 px-3 text-center">Predikat</th>
-                </tr>
-              </thead>
-              <tbody>
-                {grades.map((g, i) => (
-                  <tr key={g.id}>
-                    <td className="border border-slate-300 py-2 px-3 tabular-nums">{i + 1}</td>
-                    <td className="border border-slate-300 py-2 px-3 font-mono tabular-nums">{g.nisn}</td>
-                    <td className="border border-slate-300 py-2 px-3 font-semibold">{g.studentName}</td>
-                    <td className="border border-slate-300 py-2 px-3">{g.className}</td>
-                    <td className="border border-slate-300 py-2 px-3">{g.subjectName}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.tugasScore}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.uhScore}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.utsScore}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.uasScore}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-right font-bold tabular-nums">{g.finalScore}</td>
-                    <td className="border border-slate-300 py-2 px-3 text-center font-bold">{g.predicate}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse border border-slate-300 text-xs">
+                <thead>
+                  <tr className="bg-emerald-900 text-white">
+                    <th className="border border-slate-300 py-2 px-3">No</th>
+                    <th className="border border-slate-300 py-2 px-3">NISN</th>
+                    <th className="border border-slate-300 py-2 px-3">Nama Siswa</th>
+                    <th className="border border-slate-300 py-2 px-3">Kelas</th>
+                    <th className="border border-slate-300 py-2 px-3">Mata Pelajaran</th>
+                    <th className="border border-slate-300 py-2 px-3 text-right">Tugas</th>
+                    <th className="border border-slate-300 py-2 px-3 text-right">UH</th>
+                    <th className="border border-slate-300 py-2 px-3 text-right">UTS</th>
+                    <th className="border border-slate-300 py-2 px-3 text-right">UAS</th>
+                    <th className="border border-slate-300 py-2 px-3 text-right">Nilai Akhir</th>
+                    <th className="border border-slate-300 py-2 px-3 text-center">Predikat</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {grades.map((g, i) => (
+                    <tr key={g.id}>
+                      <td className="border border-slate-300 py-2 px-3 tabular-nums">{i + 1}</td>
+                      <td className="border border-slate-300 py-2 px-3 font-mono tabular-nums">{g.nisn}</td>
+                      <td className="border border-slate-300 py-2 px-3 font-semibold">{g.studentName}</td>
+                      <td className="border border-slate-300 py-2 px-3">{g.className}</td>
+                      <td className="border border-slate-300 py-2 px-3">{g.subjectName}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.tugasScore}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.uhScore}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.utsScore}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-right tabular-nums">{g.uasScore}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-right font-bold tabular-nums">{g.finalScore}</td>
+                      <td className="border border-slate-300 py-2 px-3 text-center font-bold">{g.predicate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {reportType === 'absensi' && (
-            <table className="w-full text-left border-collapse border border-slate-300 text-xs">
-              <thead>
-                <tr className="bg-emerald-900 text-white">
-                  <th className="border border-slate-300 py-2 px-3">No</th>
-                  <th className="border border-slate-300 py-2 px-3">Tanggal</th>
-                  <th className="border border-slate-300 py-2 px-3">Kelas</th>
-                  <th className="border border-slate-300 py-2 px-3">Mata Pelajaran</th>
-                  <th className="border border-slate-300 py-2 px-3">Nama Siswa</th>
-                  <th className="border border-slate-300 py-2 px-3">Status</th>
-                  <th className="border border-slate-300 py-2 px-3">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {attendance.flatMap((rec) =>
-                  rec.entries.map((e, idx) => (
-                    <tr key={`${rec.id}-${idx}`}>
-                      <td className="border border-slate-300 py-2 px-3 tabular-nums">{idx + 1}</td>
-                      <td className="border border-slate-300 py-2 px-3 tabular-nums">{rec.date}</td>
-                      <td className="border border-slate-300 py-2 px-3">{rec.className}</td>
-                      <td className="border border-slate-300 py-2 px-3">{rec.subjectName}</td>
-                      <td className="border border-slate-300 py-2 px-3 font-semibold">{e.studentName}</td>
-                      <td className="border border-slate-300 py-2 px-3 font-bold">{e.status}</td>
-                      <td className="border border-slate-300 py-2 px-3">{e.note}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse border border-slate-300 text-xs">
+                <thead>
+                  <tr className="bg-emerald-900 text-white">
+                    <th className="border border-slate-300 py-2 px-3">No</th>
+                    <th className="border border-slate-300 py-2 px-3">Tanggal</th>
+                    <th className="border border-slate-300 py-2 px-3">Kelas</th>
+                    <th className="border border-slate-300 py-2 px-3">Mata Pelajaran</th>
+                    <th className="border border-slate-300 py-2 px-3">Nama Siswa</th>
+                    <th className="border border-slate-300 py-2 px-3">Status</th>
+                    <th className="border border-slate-300 py-2 px-3">Keterangan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attendance.flatMap((rec) =>
+                    rec.entries.map((e, idx) => (
+                      <tr key={`${rec.id}-${idx}`}>
+                        <td className="border border-slate-300 py-2 px-3 tabular-nums">{idx + 1}</td>
+                        <td className="border border-slate-300 py-2 px-3 tabular-nums">{rec.date}</td>
+                        <td className="border border-slate-300 py-2 px-3">{rec.className}</td>
+                        <td className="border border-slate-300 py-2 px-3">{rec.subjectName}</td>
+                        <td className="border border-slate-300 py-2 px-3 font-semibold">{e.studentName}</td>
+                        <td className="border border-slate-300 py-2 px-3 font-bold">{e.status}</td>
+                        <td className="border border-slate-300 py-2 px-3">{e.note}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {reportType === 'siswa' && (
-            <table className="w-full text-left border-collapse border border-slate-300 text-xs">
-              <thead>
-                <tr className="bg-emerald-900 text-white">
-                  <th className="border border-slate-300 py-2 px-3">No</th>
-                  <th className="border border-slate-300 py-2 px-3">NISN</th>
-                  <th className="border border-slate-300 py-2 px-3">Nama Lengkap</th>
-                  <th className="border border-slate-300 py-2 px-3">L/P</th>
-                  <th className="border border-slate-300 py-2 px-3">Kelas</th>
-                  <th className="border border-slate-300 py-2 px-3">Jurusan</th>
-                  <th className="border border-slate-300 py-2 px-3">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {students.slice(0, 25).map((s, i) => (
-                  <tr key={s.id}>
-                    <td className="border border-slate-300 py-2 px-3 tabular-nums">{i + 1}</td>
-                    <td className="border border-slate-300 py-2 px-3 font-mono tabular-nums">{s.nisn}</td>
-                    <td className="border border-slate-300 py-2 px-3 font-semibold">{s.name}</td>
-                    <td className="border border-slate-300 py-2 px-3">{s.gender}</td>
-                    <td className="border border-slate-300 py-2 px-3">{s.className}</td>
-                    <td className="border border-slate-300 py-2 px-3">{s.major}</td>
-                    <td className="border border-slate-300 py-2 px-3">{s.status}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse border border-slate-300 text-xs">
+                <thead>
+                  <tr className="bg-emerald-900 text-white">
+                    <th className="border border-slate-300 py-2 px-3">No</th>
+                    <th className="border border-slate-300 py-2 px-3">NISN</th>
+                    <th className="border border-slate-300 py-2 px-3">Nama Lengkap</th>
+                    <th className="border border-slate-300 py-2 px-3">L/P</th>
+                    <th className="border border-slate-300 py-2 px-3">Kelas</th>
+                    <th className="border border-slate-300 py-2 px-3">Jurusan</th>
+                    <th className="border border-slate-300 py-2 px-3">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {students.slice(0, 25).map((s, i) => (
+                    <tr key={s.id}>
+                      <td className="border border-slate-300 py-2 px-3 tabular-nums">{i + 1}</td>
+                      <td className="border border-slate-300 py-2 px-3 font-mono tabular-nums">{s.nisn}</td>
+                      <td className="border border-slate-300 py-2 px-3 font-semibold">{s.name}</td>
+                      <td className="border border-slate-300 py-2 px-3">{s.gender}</td>
+                      <td className="border border-slate-300 py-2 px-3">{s.className}</td>
+                      <td className="border border-slate-300 py-2 px-3">{s.major}</td>
+                      <td className="border border-slate-300 py-2 px-3">{s.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {/* Signature Block */}
@@ -1503,17 +1573,19 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setSettingsTab('sekolah')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              settingsTab === 'sekolah' ? 'bg-[#065F46] text-white' : 'text-slate-600'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Identitas, Logo & Gedung Sekolah</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          {canAdmin && (
+            <button
+              type="button"
+              onClick={() => setSettingsTab('sekolah')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                settingsTab === 'sekolah' ? 'bg-[#065F46] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Identitas, Logo & Gedung Sekolah</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSettingsTab('profil')}
@@ -1527,7 +1599,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
         </div>
       </div>
 
-      {settingsTab === 'sekolah' ? (
+      {settingsTab === 'sekolah' && canAdmin ? (
         <form onSubmit={handleSaveSchoolSettings} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left: Logo & Building Photo Upload */}
           <div className="lg:col-span-5 space-y-5">

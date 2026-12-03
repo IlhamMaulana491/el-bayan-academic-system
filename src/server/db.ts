@@ -20,8 +20,18 @@ import type {
   Announcement,
   NotificationItem,
   ActivityChartPoint,
+  AcademicCalendarEvent,
+  DigitalBook,
+  ActivityLogEntry,
+  BackupSnapshotMeta,
 } from '../types.ts';
 import { comprehensiveMaterials } from '../data/learningMaterialsData.ts';
+import {
+  initialCalendarEvents,
+  initialDigitalBooks,
+  initialActivityLogs,
+  initialBackupHistory,
+} from '../data/extendedFeaturesData.ts';
 
 export interface UserWithHash extends UserAccount {
   passwordHash: string;
@@ -46,6 +56,10 @@ export interface DatabaseSchema {
   forums: ForumThread[];
   announcements: Announcement[];
   notifications: NotificationItem[];
+  calendarEvents: AcademicCalendarEvent[];
+  libraryBooks: DigitalBook[];
+  activityLogs: ActivityLogEntry[];
+  backupHistory: BackupSnapshotMeta[];
   activityChart: {
     '7d': ActivityChartPoint[];
     '30d': ActivityChartPoint[];
@@ -822,6 +836,10 @@ export function createInitialDatabase(): DatabaseSchema {
         { day: 'Des', aksesMateri: 3890, pengumpulanTugas: 3120, ujianOnline: 2340 },
       ],
     },
+    calendarEvents: initialCalendarEvents,
+    libraryBooks: initialDigitalBooks,
+    activityLogs: initialActivityLogs,
+    backupHistory: initialBackupHistory,
   };
 }
 
@@ -919,6 +937,22 @@ export function getDb(): DatabaseSchema {
             changed = true;
           }
         }
+      }
+      if (!Array.isArray(cachedDb.calendarEvents) || cachedDb.calendarEvents.length === 0) {
+        cachedDb.calendarEvents = initialCalendarEvents;
+        changed = true;
+      }
+      if (!Array.isArray(cachedDb.libraryBooks) || cachedDb.libraryBooks.length === 0) {
+        cachedDb.libraryBooks = initialDigitalBooks;
+        changed = true;
+      }
+      if (!Array.isArray(cachedDb.activityLogs)) {
+        cachedDb.activityLogs = initialActivityLogs;
+        changed = true;
+      }
+      if (!Array.isArray(cachedDb.backupHistory)) {
+        cachedDb.backupHistory = initialBackupHistory;
+        changed = true;
       }
       if (changed) {
         saveDb(cachedDb);

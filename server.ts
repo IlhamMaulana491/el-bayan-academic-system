@@ -3,17 +3,55 @@ import type { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
-import { getDb, saveDb, hashPassword, verifyPassword, type UserWithHash } from './src/server/db.ts';
-import type { UserAccount, UserRole } from './src/types.ts';
+import { getDb, saveDb, hashPassword, verifyPassword, type UserWithHash, type DatabaseSchema } from './src/server/db.ts';
+import type { ActivityLogEntry, UserAccount, UserRole } from './src/types.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-// Support large payloads for base64 file/logo/banner uploads
+// Support large payloads for base64 file/logo/banner/backup uploads
 app.use(express.json({ limit: '15mb' }));
 
-// In-memory active session tokens -> userId
+// In-memory active session tokens -> userId, revoked tokens, and failed login limiter
 const sessions = new Map<string, string>();
+const revokedTokens = new Set<string>();
+const failedLoginTracker = new Map<string, { count: number; lockedUntil: number }>();
+
+function formatWibNow(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm}:${ss} WIB`;
+}
+
+function recordActivity(
+  db: DatabaseSchema,
+  user: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  action: string,
+  category: ActivityLogEntry['category'],
+  target: string,
+  status: ActivityLogEntry['status'] = 'Berhasil'
+) {
+  if (!Array.isArray(db.activityLogs)) db.activityLogs = [];
+  db.activityLogs.unshift({
+    id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    userId: user.id,
+    userName: user.name,
+    userRole: user.role,
+    action,
+    category,
+    target,
+    timestamp: formatWibNow(),
+    status,
+  });
+  if (db.activityLogs.length > 200) {
+    db.activityLogs = db.activityLogs.slice(0, 200);
+  }
+}
 
 function sanitizeUser(u: UserWithHash): UserAccount {
   const { passwordHash, salt, ...safe } = u;
@@ -31,6 +69,10 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
     return;
   }
   const token = authHeader.slice(7);
+  if (revokedTokens.has(token)) {
+    res.status(401).json({ error: 'Sesi telah keluar (logout). Silakan login kembali.' });
+    return;
+  }
   const userId = sessions.get(token);
   const db = getDb();
 
@@ -45,8 +87,8 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
     );
   }
 
-  if (!user) {
-    res.status(401).json({ error: 'Sesi telah berakhir. Silakan login kembali.' });
+  if (!user || user.status !== 'Aktif') {
+    res.status(401).json({ error: 'Sesi telah berakhir atau akun nonaktif. Silakan login kembali.' });
     return;
   }
   req.user = sanitizeUser(user);
@@ -56,6 +98,18 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
 function requireRole(roles: UserRole[]) {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user || !roles.includes(req.user.role)) {
+      if (req.user) {
+        const db = getDb();
+        recordActivity(
+          db,
+          req.user,
+          `Percobaan akses terbatas ke ${req.originalUrl}`,
+          'Sistem & Keamanan',
+          req.method,
+          'Ditolak'
+        );
+        saveDb(db);
+      }
       res.status(403).json({ error: 'Akses ditolak: Anda tidak memiliki izin untuk aksi ini.' });
       return;
     }
@@ -93,6 +147,17 @@ app.post('/api/auth/login', (req, res) => {
   }
   const db = getDb();
   const cleanId = String(identifier).trim().toLowerCase();
+
+  // Brute-force / login rate limit protection
+  const tracker = failedLoginTracker.get(cleanId);
+  if (tracker && tracker.lockedUntil > Date.now()) {
+    const waitSec = Math.ceil((tracker.lockedUntil - Date.now()) / 1000);
+    res.status(429).json({
+      error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${waitSec} detik.`,
+    });
+    return;
+  }
+
   const user = db.users.find(
     (u) =>
       u.username.toLowerCase() === cleanId ||
@@ -106,18 +171,30 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   if (user.status !== 'Aktif') {
+    recordActivity(db, user, 'Percobaan login pada akun nonaktif', 'Autentikasi', 'Portal Login', 'Ditolak');
+    saveDb(db);
     res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Administrator.' });
     return;
   }
 
   const valid = verifyPassword(String(password), user.passwordHash, user.salt);
   if (!valid) {
+    const nextCount = (tracker?.count || 0) + 1;
+    failedLoginTracker.set(cleanId, {
+      count: nextCount,
+      lockedUntil: nextCount >= 5 ? Date.now() + 180_000 : 0,
+    });
+    recordActivity(db, user, 'Percobaan login dengan password salah', 'Autentikasi', 'Portal Login', 'Ditolak');
+    saveDb(db);
     res.status(401).json({ error: 'Password yang Anda masukkan salah.' });
     return;
   }
 
+  failedLoginTracker.delete(cleanId);
   const token = `elbayan-token-${user.id}-${crypto.randomBytes(8).toString('hex')}`;
   sessions.set(token, user.id);
+  recordActivity(db, user, `Login berhasil ke portal (${user.roleLabel})`, 'Autentikasi', 'Portal E-Learning', 'Berhasil');
+  saveDb(db);
 
   res.json({
     token,
@@ -134,14 +211,35 @@ app.post('/api/auth/quick-login', (req, res) => {
     res.status(404).json({ error: 'Akun demo untuk role tersebut tidak ditemukan.' });
     return;
   }
+  if (user.status !== 'Aktif') {
+    res.status(403).json({ error: 'Akun sedang dinonaktifkan oleh Administrator.' });
+    return;
+  }
   const token = `elbayan-token-${user.id}-${crypto.randomBytes(8).toString('hex')}`;
   sessions.set(token, user.id);
+  recordActivity(db, user, `Masuk dengan peran ${user.roleLabel}`, 'Autentikasi', 'Portal E-Learning', 'Berhasil');
+  saveDb(db);
 
   res.json({
     token,
     user: sanitizeUser(user),
     settings: db.settings,
   });
+});
+
+app.post('/api/auth/logout', requireAuth, (req: AuthRequest, res) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7);
+    sessions.delete(token);
+    revokedTokens.add(token);
+  }
+  if (req.user) {
+    const db = getDb();
+    recordActivity(db, req.user, 'Logout keluar dari sistem', 'Autentikasi', 'Portal E-Learning', 'Berhasil');
+    saveDb(db);
+  }
+  res.json({ success: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
@@ -178,6 +276,7 @@ app.put('/api/auth/profile', requireAuth, (req: AuthRequest, res) => {
     if (nipOrNisn) db.settings.headmasterNip = db.users[idx].nipOrNisn;
   }
 
+  recordActivity(db, req.user!, 'Memperbarui profil akun pribadi', 'Sistem & Keamanan', db.users[idx].name);
   saveDb(db);
   res.json({ user: sanitizeUser(db.users[idx]), settings: db.settings });
 });
@@ -226,11 +325,14 @@ app.get('/api/dashboard', requireAuth, (_req: AuthRequest, res) => {
   });
 });
 
-app.get('/api/state/all', requireAuth, (_req: AuthRequest, res) => {
+app.get('/api/state/all', requireAuth, (req: AuthRequest, res) => {
   const db = getDb();
+  const role = req.user!.role;
+  const isExecutive = role === 'admin' || role === 'kepsek';
+
   res.json({
     settings: db.settings,
-    users: db.users.map(sanitizeUser),
+    users: isExecutive ? db.users.map(sanitizeUser) : [req.user!],
     academicYears: db.academicYears,
     majors: db.majors,
     classes: db.classes,
@@ -246,6 +348,12 @@ app.get('/api/state/all', requireAuth, (_req: AuthRequest, res) => {
     forums: db.forums,
     announcements: db.announcements,
     notifications: db.notifications,
+    calendarEvents: db.calendarEvents || [],
+    libraryBooks: db.libraryBooks || [],
+    activityLogs: isExecutive
+      ? db.activityLogs || []
+      : (db.activityLogs || []).filter((l) => l.userId === req.user!.id),
+    backupHistory: isExecutive ? db.backupHistory || [] : [],
     activityChart: db.activityChart,
   });
 });
@@ -341,7 +449,7 @@ app.get('/api/master/academic-years', requireAuth, (_req, res) => {
 // ============================================================================
 
 // 1. Students CRUD
-app.post('/api/master/students', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.post('/api/master/students', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const { nisn, nis, name, gender, className, major, email, parentName, status } = req.body;
   if (!nisn || !name || !className) {
@@ -361,11 +469,12 @@ app.post('/api/master/students', requireAuth, requireRole(['admin', 'kepsek']), 
     status: (status || 'Aktif') as 'Aktif' | 'Lulus' | 'Pindah',
   };
   db.students.unshift(newStudent);
+  recordActivity(db, req.user!, `Menambahkan data siswa: ${newStudent.name}`, 'Akademik', newStudent.className);
   saveDb(db);
   res.json(newStudent);
 });
 
-app.put('/api/master/students/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.put('/api/master/students/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const idx = db.students.findIndex((s) => s.id === req.params.id);
   if (idx === -1) {
@@ -373,19 +482,22 @@ app.put('/api/master/students/:id', requireAuth, requireRole(['admin', 'kepsek']
     return;
   }
   db.students[idx] = { ...db.students[idx], ...req.body };
+  recordActivity(db, req.user!, `Memperbarui data siswa: ${db.students[idx].name}`, 'Akademik', db.students[idx].className);
   saveDb(db);
   res.json(db.students[idx]);
 });
 
-app.delete('/api/master/students/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.delete('/api/master/students/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.students.find((s) => s.id === req.params.id);
   db.students = db.students.filter((s) => s.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus data siswa: ${target?.name || req.params.id}`, 'Akademik', 'Data Master Siswa');
   saveDb(db);
   res.json({ success: true });
 });
 
 // 2. Teachers CRUD
-app.post('/api/master/teachers', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.post('/api/master/teachers', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const { nip, name, email, phone, subject, education, status } = req.body;
   if (!nip || !name || !subject) {
@@ -404,11 +516,12 @@ app.post('/api/master/teachers', requireAuth, requireRole(['admin', 'kepsek']), 
     active: true,
   };
   db.teachers.unshift(newTeacher);
+  recordActivity(db, req.user!, `Menambahkan data guru: ${newTeacher.name}`, 'Akademik', newTeacher.subject);
   saveDb(db);
   res.json(newTeacher);
 });
 
-app.put('/api/master/teachers/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.put('/api/master/teachers/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const idx = db.teachers.findIndex((t) => t.id === req.params.id);
   if (idx === -1) {
@@ -416,13 +529,16 @@ app.put('/api/master/teachers/:id', requireAuth, requireRole(['admin', 'kepsek']
     return;
   }
   db.teachers[idx] = { ...db.teachers[idx], ...req.body };
+  recordActivity(db, req.user!, `Memperbarui data guru: ${db.teachers[idx].name}`, 'Akademik', 'Data Master Guru');
   saveDb(db);
   res.json(db.teachers[idx]);
 });
 
-app.delete('/api/master/teachers/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.delete('/api/master/teachers/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.teachers.find((t) => t.id === req.params.id);
   db.teachers = db.teachers.filter((t) => t.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus data guru: ${target?.name || req.params.id}`, 'Akademik', 'Data Master Guru');
   saveDb(db);
   res.json({ success: true });
 });
@@ -552,7 +668,7 @@ app.delete('/api/master/subjects/:id', requireAuth, requireRole(['admin', 'kepse
 });
 
 // 6. User Accounts CRUD
-app.post('/api/master/users', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.post('/api/master/users', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const { name, username, email, role, nipOrNisn, className, subjectSpecialty, password } = req.body;
   if (!name || !username || !role) {
@@ -582,11 +698,12 @@ app.post('/api/master/users', requireAuth, requireRole(['admin', 'kepsek']), (re
     salt: pw.salt,
   };
   db.users.push(newUser);
+  recordActivity(db, req.user!, `Membuat akun pengguna baru: ${newUser.username} (${newUser.roleLabel})`, 'Sistem & Keamanan', 'Manajemen Akun');
   saveDb(db);
   res.json(sanitizeUser(newUser));
 });
 
-app.put('/api/master/users/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.put('/api/master/users/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const idx = db.users.findIndex((u) => u.id === req.params.id);
   if (idx === -1) {
@@ -622,19 +739,22 @@ app.put('/api/master/users/:id', requireAuth, requireRole(['admin', 'kepsek']), 
     db.settings.headmasterName = db.users[idx].name;
     db.settings.headmasterNip = db.users[idx].nipOrNisn;
   }
+  recordActivity(db, req.user!, `Memperbarui akun pengguna: ${db.users[idx].username} (${db.users[idx].status})`, 'Sistem & Keamanan', 'Manajemen Akun');
   saveDb(db);
   res.json(sanitizeUser(db.users[idx]));
 });
 
-app.delete('/api/master/users/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.delete('/api/master/users/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.users.find((u) => u.id === req.params.id);
   db.users = db.users.filter((u) => u.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus akun pengguna: ${target?.username || req.params.id}`, 'Sistem & Keamanan', 'Manajemen Akun');
   saveDb(db);
   res.json({ success: true });
 });
 
 // 7. Academic Years CRUD
-app.post('/api/master/academic-years', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.post('/api/master/academic-years', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const { year, semester, startDate, endDate, isActive } = req.body;
   if (!year || !semester) {
@@ -655,11 +775,12 @@ app.post('/api/master/academic-years', requireAuth, requireRole(['admin', 'kepse
     endDate: String(endDate || '2025-12-20'),
   };
   db.academicYears.unshift(newAy);
+  recordActivity(db, req.user!, `Menambahkan tahun ajaran: ${newAy.year} (${newAy.semester})`, 'Akademik', 'Tahun Ajaran');
   saveDb(db);
   res.json(newAy);
 });
 
-app.put('/api/master/academic-years/:id/activate', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.put('/api/master/academic-years/:id/activate', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   db.academicYears.forEach((ay) => {
     ay.isActive = ay.id === req.params.id;
@@ -668,6 +789,7 @@ app.put('/api/master/academic-years/:id/activate', requireAuth, requireRole(['ad
       db.settings.activeSemester = ay.semester;
     }
   });
+  recordActivity(db, req.user!, `Mengaktifkan tahun ajaran ${db.settings.activeAcademicYear} (${db.settings.activeSemester})`, 'Akademik', 'Tahun Ajaran');
   saveDb(db);
   res.json({ academicYears: db.academicYears, settings: db.settings });
 });
@@ -700,11 +822,12 @@ app.post('/api/materials', requireAuth, requireRole(['admin', 'kepsek', 'guru'])
     createdAt: new Date().toISOString().slice(0, 10),
   };
   db.materials.unshift(newMat);
+  recordActivity(db, req.user!, `Mengunggah materi belajar: ${newMat.title}`, 'Pembelajaran', newMat.subjectName);
   saveDb(db);
   res.json(newMat);
 });
 
-app.post('/api/materials/:id/download', requireAuth, (req, res) => {
+app.post('/api/materials/:id/download', requireAuth, (req: AuthRequest, res) => {
   const db = getDb();
   const mat = db.materials.find((m) => m.id === req.params.id);
   if (!mat) {
@@ -716,13 +839,16 @@ app.post('/api/materials/:id/download', requireAuth, (req, res) => {
   if (db.activityChart['7d'].length > 0) {
     db.activityChart['7d'][db.activityChart['7d'].length - 1].aksesMateri += 1;
   }
+  recordActivity(db, req.user!, `Membaca/mengakses materi: ${mat.title}`, 'Pembelajaran', mat.subjectName);
   saveDb(db);
   res.json(mat);
 });
 
-app.delete('/api/materials/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.delete('/api/materials/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.materials.find((m) => m.id === req.params.id);
   db.materials = db.materials.filter((m) => m.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus materi: ${target?.title || req.params.id}`, 'Pembelajaran', 'Materi Belajar');
   saveDb(db);
   res.json({ success: true });
 });
@@ -752,6 +878,7 @@ app.post('/api/assignments', requireAuth, requireRole(['admin', 'kepsek', 'guru'
     submissions: [],
   };
   db.assignments.unshift(newAsg);
+  recordActivity(db, req.user!, `Membuat tugas baru: ${newAsg.title}`, 'Pembelajaran', newAsg.className);
   saveDb(db);
   res.json(newAsg);
 });
@@ -796,11 +923,12 @@ app.post('/api/assignments/:id/submit', requireAuth, (req: AuthRequest, res) => 
     db.activityChart['7d'][db.activityChart['7d'].length - 1].pengumpulanTugas += 1;
   }
 
+  recordActivity(db, req.user!, `Mengumpulkan jawaban tugas: ${asg.title}`, 'Pembelajaran', asg.subjectName);
   saveDb(db);
   res.json(asg);
 });
 
-app.post('/api/assignments/:id/grade', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.post('/api/assignments/:id/grade', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
   const asg = db.assignments.find((a) => a.id === req.params.id);
   if (!asg) {
@@ -816,13 +944,16 @@ app.post('/api/assignments/:id/grade', requireAuth, requireRole(['admin', 'kepse
   sub.score = Number(score);
   sub.feedback = String(feedback || 'Sudah diperiksa oleh Guru.');
   sub.status = 'Dinilai';
+  recordActivity(db, req.user!, `Menilai tugas ${asg.title} milik ${sub.studentName} (${sub.score})`, 'Pembelajaran', asg.subjectName);
   saveDb(db);
   res.json(asg);
 });
 
-app.delete('/api/assignments/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.delete('/api/assignments/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.assignments.find((a) => a.id === req.params.id);
   db.assignments = db.assignments.filter((a) => a.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus tugas: ${target?.title || req.params.id}`, 'Pembelajaran', 'Tugas Siswa');
   saveDb(db);
   res.json({ success: true });
 });
@@ -854,6 +985,7 @@ app.post('/api/exams', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (r
     attempts: [],
   };
   db.exams.unshift(newExam);
+  recordActivity(db, req.user!, `Membuat ujian CBT: ${newExam.title}`, 'Pembelajaran', newExam.className);
   saveDb(db);
   res.json(newExam);
 });
@@ -929,13 +1061,16 @@ app.post('/api/exams/:id/submit', requireAuth, (req: AuthRequest, res) => {
   if (db.activityChart['7d'].length > 0) {
     db.activityChart['7d'][db.activityChart['7d'].length - 1].ujianOnline += 1;
   }
+  recordActivity(db, req.user!, `Menyelesaikan ujian CBT: ${exam.title} (Nilai: ${totalScore})`, 'Pembelajaran', exam.subjectName);
   saveDb(db);
   res.json({ exam, attempt });
 });
 
-app.delete('/api/exams/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.delete('/api/exams/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.exams.find((e) => e.id === req.params.id);
   db.exams = db.exams.filter((e) => e.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus ujian CBT: ${target?.title || req.params.id}`, 'Pembelajaran', 'Ujian Online');
   saveDb(db);
   res.json({ success: true });
 });
@@ -961,11 +1096,12 @@ app.post('/api/attendance', requireAuth, requireRole(['admin', 'kepsek', 'guru']
     entries: Array.isArray(entries) ? entries : [],
   };
   db.attendance.unshift(newRecord);
+  recordActivity(db, req.user!, `Mencatat absensi ${newRecord.className} (${newRecord.subjectName})`, 'Akademik', newRecord.date);
   saveDb(db);
   res.json(newRecord);
 });
 
-app.post('/api/grades', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.post('/api/grades', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
   const { studentId, nisn, studentName, className, subjectName, semester, tugasScore, uhScore, utsScore, uasScore, description } = req.body;
   if (!studentName || !subjectName || !className) {
@@ -997,11 +1133,12 @@ app.post('/api/grades', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (
     description: String(description || 'Capaian kompetensi akademik tuntas dengan sangat baik.'),
   };
   db.grades.unshift(newGrade);
+  recordActivity(db, req.user!, `Menginput nilai ${newGrade.studentName} (${newGrade.subjectName}: ${newGrade.finalScore})`, 'Akademik', newGrade.className);
   saveDb(db);
   res.json(newGrade);
 });
 
-app.put('/api/grades/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.put('/api/grades/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
   const idx = db.grades.findIndex((g) => g.id === req.params.id);
   if (idx === -1) {
@@ -1016,6 +1153,7 @@ app.put('/api/grades/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru'])
   updated.finalScore = Math.round(((t * 0.25) + (uh * 0.25) + (uts * 0.25) + (uas * 0.25)) * 10) / 10;
   updated.predicate = updated.finalScore >= 90 ? 'A' : updated.finalScore >= 80 ? 'B' : updated.finalScore >= 75 ? 'C' : 'D';
   db.grades[idx] = updated;
+  recordActivity(db, req.user!, `Memperbarui nilai ${updated.studentName} (${updated.subjectName}: ${updated.finalScore})`, 'Akademik', updated.className);
   saveDb(db);
   res.json(updated);
 });
@@ -1024,7 +1162,7 @@ app.put('/api/grades/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru'])
 // SCHEDULES, FORUMS, ANNOUNCEMENTS & SETTINGS ROUTES
 // ============================================================================
 
-app.post('/api/schedules', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.post('/api/schedules', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   const { day, startTime, endTime, subjectName, className, teacherName, room, colorDot } = req.body;
   if (!day || !startTime || !subjectName || !className) {
@@ -1043,13 +1181,15 @@ app.post('/api/schedules', requireAuth, requireRole(['admin', 'kepsek']), (req, 
     colorDot: colorDot || 'emerald',
   };
   db.schedules.push(newSch);
+  recordActivity(db, req.user!, `Menambahkan jadwal ${newSch.subjectName} (${newSch.className})`, 'Akademik', newSch.day);
   saveDb(db);
   res.json(newSch);
 });
 
-app.delete('/api/schedules/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.delete('/api/schedules/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   db.schedules = db.schedules.filter((s) => s.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus jadwal pelajaran (${req.params.id})`, 'Akademik', 'Jadwal Pelajaran');
   saveDb(db);
   res.json({ success: true });
 });
@@ -1075,6 +1215,7 @@ app.post('/api/forums', requireAuth, (req: AuthRequest, res) => {
     replies: [],
   };
   db.forums.unshift(newThread);
+  recordActivity(db, req.user!, `Membuat topik forum: ${newThread.title}`, 'Forum', newThread.subjectName);
   saveDb(db);
   res.json(newThread);
 });
@@ -1098,6 +1239,7 @@ app.post('/api/forums/:id/reply', requireAuth, (req: AuthRequest, res) => {
     content: String(content).trim(),
     createdAt: 'Baru saja',
   });
+  recordActivity(db, req.user!, `Membalas diskusi: ${thread.title}`, 'Forum', thread.subjectName);
   saveDb(db);
   res.json(thread);
 });
@@ -1114,9 +1256,11 @@ app.post('/api/forums/:id/like', requireAuth, (req, res) => {
   res.json(thread);
 });
 
-app.delete('/api/forums/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req, res) => {
+app.delete('/api/forums/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.forums.find((f) => f.id === req.params.id);
   db.forums = db.forums.filter((f) => f.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus topik forum: ${target?.title || req.params.id}`, 'Forum', 'Forum Diskusi');
   saveDb(db);
   res.json({ success: true });
 });
@@ -1148,13 +1292,16 @@ app.post('/api/announcements', requireAuth, requireRole(['admin', 'kepsek', 'gur
     isRead: false,
     linkTab: 'pengumuman',
   });
+  recordActivity(db, req.user!, `Menerbitkan pengumuman: ${newAnn.title}`, 'Akademik', newAnn.category);
   saveDb(db);
   res.json(newAnn);
 });
 
-app.delete('/api/announcements/:id', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.delete('/api/announcements/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
+  const target = db.announcements.find((a) => a.id === req.params.id);
   db.announcements = db.announcements.filter((a) => a.id !== req.params.id);
+  recordActivity(db, req.user!, `Menghapus pengumuman: ${target?.title || req.params.id}`, 'Akademik', 'Pengumuman');
   saveDb(db);
   res.json({ success: true });
 });
@@ -1166,7 +1313,7 @@ app.post('/api/notifications/read-all', requireAuth, (_req, res) => {
   res.json(db.notifications);
 });
 
-app.put('/api/settings', requireAuth, requireRole(['admin', 'kepsek']), (req, res) => {
+app.put('/api/settings', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
   const db = getDb();
   db.settings = {
     ...db.settings,
@@ -1177,8 +1324,276 @@ app.put('/api/settings', requireAuth, requireRole(['admin', 'kepsek']), (req, re
     if (db.settings.headmasterName) kepsekUser.name = db.settings.headmasterName;
     if (db.settings.headmasterNip) kepsekUser.nipOrNisn = db.settings.headmasterNip;
   }
+  recordActivity(db, req.user!, 'Memperbarui pengaturan identitas madrasah', 'Sistem & Keamanan', 'Pengaturan Sekolah');
   saveDb(db);
   res.json(db.settings);
+});
+
+// ============================================================================
+// KALENDER AKADEMIK ROUTES
+// ============================================================================
+
+app.get('/api/calendar', requireAuth, (_req, res) => {
+  const db = getDb();
+  res.json(db.calendarEvents || []);
+});
+
+app.post('/api/calendar', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
+  const db = getDb();
+  const { title, date, endDate, category, location, organizer, description, isImportant } = req.body;
+  if (!title || !date) {
+    res.status(400).json({ error: 'Judul agenda dan tanggal wajib diisi.' });
+    return;
+  }
+  if (!Array.isArray(db.calendarEvents)) db.calendarEvents = [];
+  const newEv = {
+    id: `cal-${Date.now()}`,
+    title: String(title).trim(),
+    date: String(date),
+    endDate: endDate ? String(endDate) : undefined,
+    category: category || 'Akademik',
+    location: String(location || 'Madrasah Aliyah EL-BAYAN').trim(),
+    organizer: String(organizer || req.user!.name).trim(),
+    description: String(description || '').trim(),
+    isImportant: Boolean(isImportant),
+  };
+  db.calendarEvents.push(newEv);
+  db.calendarEvents.sort((a, b) => a.date.localeCompare(b.date));
+  recordActivity(db, req.user!, `Menambahkan agenda kalender: ${newEv.title}`, 'Akademik', newEv.date);
+  saveDb(db);
+  res.json(newEv);
+});
+
+app.delete('/api/calendar/:id', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
+  const db = getDb();
+  const target = db.calendarEvents.find((e) => e.id === req.params.id);
+  db.calendarEvents = db.calendarEvents.filter((e) => e.id !== req.params.id);
+  recordActivity(
+    db,
+    req.user!,
+    `Menghapus agenda kalender: ${target?.title || req.params.id}`,
+    'Akademik',
+    'Kalender Akademik'
+  );
+  saveDb(db);
+  res.json({ success: true });
+});
+
+// ============================================================================
+// PERPUSTAKAAN DIGITAL ROUTES
+// ============================================================================
+
+app.get('/api/library', requireAuth, (_req, res) => {
+  const db = getDb();
+  res.json(db.libraryBooks || []);
+});
+
+app.post('/api/library', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
+  const db = getDb();
+  const { title, author, publisher, year, category, pages, isbn, coverTone, summary, chapterTitle, chapterContent } = req.body;
+  if (!title || !author) {
+    res.status(400).json({ error: 'Judul e-book dan nama penulis wajib diisi.' });
+    return;
+  }
+  if (!Array.isArray(db.libraryBooks)) db.libraryBooks = [];
+  const newBook = {
+    id: `lib-${Date.now()}`,
+    title: String(title).trim(),
+    author: String(author).trim(),
+    publisher: String(publisher || 'Pustaka MA EL-BAYAN').trim(),
+    year: String(year || '2025').trim(),
+    category: category || 'Buku Pelajaran',
+    pages: Number(pages) || 120,
+    isbn: String(isbn || '978-623-8104-99-0').trim(),
+    coverTone: coverTone || 'emerald',
+    summary: String(summary || 'Referensi bacaan digital Madrasah Aliyah EL-BAYAN.').trim(),
+    chapters: [
+      {
+        title: String(chapterTitle || 'Bab 1: Pengantar & Pokok Bahasan').trim(),
+        content: String(
+          chapterContent || summary || 'Materi bacaan lengkap e-book perpustakaan digital MA EL-BAYAN.'
+        ).trim(),
+      },
+    ],
+    readsCount: 1,
+    createdAt: new Date().toISOString().slice(0, 10),
+  };
+  db.libraryBooks.unshift(newBook);
+  recordActivity(db, req.user!, `Menambahkan koleksi e-book: ${newBook.title}`, 'Pembelajaran', 'Perpustakaan Digital');
+  saveDb(db);
+  res.json(newBook);
+});
+
+app.post('/api/library/:id/read', requireAuth, (req: AuthRequest, res) => {
+  const db = getDb();
+  const book = (db.libraryBooks || []).find((b) => b.id === req.params.id);
+  if (!book) {
+    res.status(404).json({ error: 'Koleksi e-book tidak ditemukan.' });
+    return;
+  }
+  book.readsCount = (book.readsCount || 0) + 1;
+  recordActivity(db, req.user!, `Membaca e-book: ${book.title}`, 'Pembelajaran', 'Perpustakaan Digital');
+  saveDb(db);
+  res.json(book);
+});
+
+app.delete('/api/library/:id', requireAuth, requireRole(['admin', 'kepsek', 'guru']), (req: AuthRequest, res) => {
+  const db = getDb();
+  const target = (db.libraryBooks || []).find((b) => b.id === req.params.id);
+  db.libraryBooks = (db.libraryBooks || []).filter((b) => b.id !== req.params.id);
+  recordActivity(
+    db,
+    req.user!,
+    `Menghapus e-book: ${target?.title || req.params.id}`,
+    'Pembelajaran',
+    'Perpustakaan Digital'
+  );
+  saveDb(db);
+  res.json({ success: true });
+});
+
+// ============================================================================
+// RIWAYAT AKTIVITAS (AUDIT LOG) ROUTES
+// ============================================================================
+
+app.get('/api/activity-logs', requireAuth, (req: AuthRequest, res) => {
+  const db = getDb();
+  const isExecutive = req.user!.role === 'admin' || req.user!.role === 'kepsek';
+  const logs = isExecutive
+    ? db.activityLogs || []
+    : (db.activityLogs || []).filter((l) => l.userId === req.user!.id);
+  res.json(logs);
+});
+
+app.post('/api/activity-logs', requireAuth, (req: AuthRequest, res) => {
+  const db = getDb();
+  const { action, category, target } = req.body || {};
+  if (!action) {
+    res.status(400).json({ error: 'Aksi log tidak boleh kosong.' });
+    return;
+  }
+  recordActivity(
+    db,
+    req.user!,
+    String(action).slice(0, 180),
+    category || 'Pembelajaran',
+    String(target || 'Portal').slice(0, 100),
+    'Berhasil'
+  );
+  saveDb(db);
+  res.json({ success: true });
+});
+
+// ============================================================================
+// BACKUP & RESTORE DATABASE ROUTES (STRICT ADMIN / KEPSEK RBAC)
+// ============================================================================
+
+app.get('/api/admin/backup', requireAuth, requireRole(['admin', 'kepsek']), (req: AuthRequest, res) => {
+  const db = getDb();
+  const payloadObj = {
+    meta: {
+      system: 'E-Learning MA EL-BAYAN',
+      exportedAt: formatWibNow(),
+      exportedBy: req.user!.name,
+      academicYear: db.settings.activeAcademicYear,
+      semester: db.settings.activeSemester,
+    },
+    data: {
+      settings: db.settings,
+      academicYears: db.academicYears,
+      majors: db.majors,
+      classes: db.classes,
+      subjects: db.subjects,
+      teachers: db.teachers,
+      students: db.students,
+      materials: db.materials,
+      assignments: db.assignments,
+      exams: db.exams,
+      attendance: db.attendance,
+      grades: db.grades,
+      schedules: db.schedules,
+      forums: db.forums,
+      announcements: db.announcements,
+      calendarEvents: db.calendarEvents,
+      libraryBooks: db.libraryBooks,
+    },
+  };
+
+  const jsonStr = JSON.stringify(payloadObj, null, 2);
+  const checksum = crypto.createHash('sha256').update(jsonStr).digest('hex').slice(0, 12);
+  const totalRecords =
+    db.students.length +
+    db.teachers.length +
+    db.subjects.length +
+    db.classes.length +
+    db.materials.length +
+    db.assignments.length +
+    db.exams.length +
+    db.grades.length +
+    db.attendance.length +
+    (db.calendarEvents?.length || 0) +
+    (db.libraryBooks?.length || 0);
+
+  const fileName = `Backup_MA_ElBayan_${new Date().toISOString().slice(0, 10)}_${checksum.slice(0, 6)}.json`;
+  const snapshot = {
+    id: `bkp-${Date.now()}`,
+    fileName,
+    createdAt: formatWibNow(),
+    createdBy: req.user!.name,
+    totalRecords,
+    sizeLabel: `${Math.max(1, Math.round(Buffer.byteLength(jsonStr, 'utf-8') / 1024))} KB`,
+    checksum: `SHA256:${checksum}`,
+  };
+
+  if (!Array.isArray(db.backupHistory)) db.backupHistory = [];
+  db.backupHistory.unshift(snapshot);
+  if (db.backupHistory.length > 25) db.backupHistory = db.backupHistory.slice(0, 25);
+
+  recordActivity(db, req.user!, `Mengunduh backup database akademik (${fileName})`, 'Sistem & Keamanan', 'Backup Database');
+  saveDb(db);
+
+  res.json({
+    snapshot,
+    backup: payloadObj,
+  });
+});
+
+app.post('/api/admin/restore', requireAuth, requireRole(['admin']), (req: AuthRequest, res) => {
+  const { backup } = req.body || {};
+  const data = backup?.data || backup;
+  if (
+    !data ||
+    !Array.isArray(data.students) ||
+    !Array.isArray(data.teachers) ||
+    !Array.isArray(data.subjects) ||
+    !Array.isArray(data.classes)
+  ) {
+    res.status(400).json({ error: 'Format file backup JSON tidak valid atau rusak.' });
+    return;
+  }
+
+  const db = getDb();
+  if (data.settings) db.settings = { ...db.settings, ...data.settings };
+  if (Array.isArray(data.academicYears)) db.academicYears = data.academicYears;
+  if (Array.isArray(data.majors)) db.majors = data.majors;
+  db.classes = data.classes;
+  db.subjects = data.subjects;
+  db.teachers = data.teachers;
+  db.students = data.students;
+  if (Array.isArray(data.materials)) db.materials = data.materials;
+  if (Array.isArray(data.assignments)) db.assignments = data.assignments;
+  if (Array.isArray(data.exams)) db.exams = data.exams;
+  if (Array.isArray(data.attendance)) db.attendance = data.attendance;
+  if (Array.isArray(data.grades)) db.grades = data.grades;
+  if (Array.isArray(data.schedules)) db.schedules = data.schedules;
+  if (Array.isArray(data.forums)) db.forums = data.forums;
+  if (Array.isArray(data.announcements)) db.announcements = data.announcements;
+  if (Array.isArray(data.calendarEvents)) db.calendarEvents = data.calendarEvents;
+  if (Array.isArray(data.libraryBooks)) db.libraryBooks = data.libraryBooks;
+
+  recordActivity(db, req.user!, 'Melakukan pemulihan (Restore) database dari file backup', 'Sistem & Keamanan', 'Backup & Restore');
+  saveDb(db);
+  res.json({ success: true, message: 'Database akademik berhasil dipulihkan dari snapshot backup.' });
 });
 
 // ============================================================================

@@ -24,15 +24,23 @@ import {
   Clock,
   Globe,
   CheckCircle2,
-  ArrowUpRight,
+  CalendarDays,
+  Library,
+  FileCheck2,
+  History,
+  Database,
 } from 'lucide-react';
 import {
+  AcademicCalendarEvent,
   AcademicGrade,
   AcademicYear,
   ActivityChartPoint,
+  ActivityLogEntry,
   Announcement,
   Assignment,
   AttendanceRecord,
+  BackupSnapshotMeta,
+  DigitalBook,
   ForumThread,
   LearningMaterial,
   Major,
@@ -57,6 +65,7 @@ import { LandingAndLogin } from './components/LandingAndLogin.tsx';
 import { DataMasterView } from './components/DataMasterView.tsx';
 import { LearningAndExamView } from './components/LearningAndExamView.tsx';
 import { AcademicAndOperationsView } from './components/AcademicAndOperationsView.tsx';
+import { PortalExtensionsView } from './components/PortalExtensionsView.tsx';
 import { apiFetch } from './utils/api.ts';
 
 type NavTab =
@@ -64,12 +73,17 @@ type NavTab =
   | 'data-master'
   | 'pembelajaran'
   | 'tugas-ujian'
+  | 'perpustakaan'
   | 'absensi'
   | 'nilai'
+  | 'rapor'
   | 'jadwal'
+  | 'kalender'
   | 'forum'
   | 'pengumuman'
   | 'laporan'
+  | 'riwayat'
+  | 'backup-keamanan'
   | 'pengaturan';
 
 export default function App() {
@@ -138,6 +152,10 @@ export default function App() {
   const [forums, setForums] = useState<ForumThread[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
+  const [libraryBooks, setLibraryBooks] = useState<DigitalBook[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+  const [backupHistory, setBackupHistory] = useState<BackupSnapshotMeta[]>([]);
   const [activityChart, setActivityChart] = useState<{
     '7d': ActivityChartPoint[];
     '30d': ActivityChartPoint[];
@@ -184,27 +202,35 @@ export default function App() {
           const meData = await meRes.json();
           setCurrentUser(meData.user);
           if (meData.settings) setSettings(meData.settings);
+        } else if (meRes.status === 401) {
+          setCurrentUser(null);
+          setToken('');
+          return;
         }
         if (allRes.ok) {
           const allData = await allRes.json();
           setSettings(allData.settings);
-          setUsers(allData.users);
-          setAcademicYears(allData.academicYears);
-          setMajors(allData.majors);
-          setClasses(allData.classes);
-          setSubjects(allData.subjects);
-          setTeachers(allData.teachers);
-          setStudents(allData.students);
-          setMaterials(allData.materials);
-          setAssignments(allData.assignments);
-          setExams(allData.exams);
-          setAttendance(allData.attendance);
-          setGrades(allData.grades);
-          setSchedules(allData.schedules);
-          setForums(allData.forums);
-          setAnnouncements(allData.announcements);
-          setNotifications(allData.notifications);
-          setActivityChart(allData.activityChart);
+          setUsers(allData.users || []);
+          setAcademicYears(allData.academicYears || []);
+          setMajors(allData.majors || []);
+          setClasses(allData.classes || []);
+          setSubjects(allData.subjects || []);
+          setTeachers(allData.teachers || []);
+          setStudents(allData.students || []);
+          setMaterials(allData.materials || []);
+          setAssignments(allData.assignments || []);
+          setExams(allData.exams || []);
+          setAttendance(allData.attendance || []);
+          setGrades(allData.grades || []);
+          setSchedules(allData.schedules || []);
+          setForums(allData.forums || []);
+          setAnnouncements(allData.announcements || []);
+          setNotifications(allData.notifications || []);
+          setCalendarEvents(allData.calendarEvents || []);
+          setLibraryBooks(allData.libraryBooks || []);
+          setActivityLogs(allData.activityLogs || []);
+          setBackupHistory(allData.backupHistory || []);
+          setActivityChart(allData.activityChart || { '7d': [], '30d': [], semester: [] });
         }
       } catch (err) {
         console.error('Failed to load initial state:', err);
@@ -216,6 +242,40 @@ export default function App() {
   useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
+
+  const navItems: {
+    id: NavTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    hasChevron?: boolean;
+    allowedRoles: UserRole[];
+  }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: Home, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'data-master', label: 'Data Master', icon: Layers, hasChevron: true, allowedRoles: ['admin', 'kepsek'] },
+    { id: 'pembelajaran', label: 'Pembelajaran', icon: BookOpen, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'tugas-ujian', label: 'Tugas & Ujian', icon: ClipboardCheck, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'perpustakaan', label: 'Perpustakaan Digital', icon: Library, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'absensi', label: 'Absensi', icon: UserCheck, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'nilai', label: 'Nilai Akademik', icon: BarChart3, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'rapor', label: 'Cetak Rapor PDF', icon: FileCheck2, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'jadwal', label: 'Jadwal Pelajaran', icon: Calendar, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'kalender', label: 'Kalender Akademik', icon: CalendarDays, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'forum', label: 'Forum Diskusi', icon: MessageCircle, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'pengumuman', label: 'Pengumuman', icon: Megaphone, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'laporan', label: 'Laporan', icon: FileText, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru'] },
+    { id: 'riwayat', label: 'Riwayat Aktivitas', icon: History, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+    { id: 'backup-keamanan', label: 'Backup & Keamanan', icon: Database, hasChevron: false, allowedRoles: ['admin', 'kepsek'] },
+    { id: 'pengaturan', label: 'Pengaturan', icon: Settings, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
+  ];
+
+  // Enforce RBAC tab restriction whenever user role or activeTab changes
+  useEffect(() => {
+    if (!currentUser) return;
+    const rule = navItems.find((n) => n.id === activeTab);
+    if (rule && !rule.allowedRoles.includes(currentUser.role)) {
+      setActiveTab('dashboard');
+    }
+  }, [currentUser, activeTab]);
 
   const handleQuickRoleSwitch = async (role: UserRole) => {
     try {
@@ -230,6 +290,10 @@ export default function App() {
         setCurrentUser(data.user);
         setSettings(data.settings);
         setShowPublicLanding(false);
+        const rule = navItems.find((n) => n.id === activeTab);
+        if (rule && !rule.allowedRoles.includes(data.user.role)) {
+          setActiveTab('dashboard');
+        }
         await fetchAllData(data.token);
         notify(`Berhasil beralih ke Hak Akses: ${data.user.roleLabel} (${data.user.name})`);
       }
@@ -249,9 +313,23 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const activeTk = token;
+    if (activeTk) {
+      await apiFetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeTk}` },
+      }).catch(() => {});
+    }
+    try {
+      localStorage.removeItem('elbayan_client_auth_token');
+    } catch {}
+    setToken('');
+    setCurrentUser(null);
+    setActiveTab('dashboard');
     setShowPublicLanding(true);
     setShowProfileDropdown(false);
+    setMobileMenuOpen(false);
     notify('Anda telah keluar dari sesi. Silakan login kembali.');
   };
 
@@ -284,27 +362,6 @@ export default function App() {
   }
 
   const unreadNotifCount = notifications.filter((n) => !n.isRead).length;
-
-  // Filter sidebar items based on role permissions while keeping full visibility appropriate to each role
-  const navItems: {
-    id: NavTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    hasChevron?: boolean;
-    allowedRoles: UserRole[];
-  }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: Home, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'data-master', label: 'Data Master', icon: Layers, hasChevron: true, allowedRoles: ['admin', 'kepsek'] },
-    { id: 'pembelajaran', label: 'Pembelajaran', icon: BookOpen, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'tugas-ujian', label: 'Tugas & Ujian', icon: ClipboardCheck, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'absensi', label: 'Absensi', icon: UserCheck, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'nilai', label: 'Nilai Akademik', icon: BarChart3, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'jadwal', label: 'Jadwal Pelajaran', icon: Calendar, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'forum', label: 'Forum Diskusi', icon: MessageCircle, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'pengumuman', label: 'Pengumuman', icon: Megaphone, hasChevron: false, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-    { id: 'laporan', label: 'Laporan', icon: FileText, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru'] },
-    { id: 'pengaturan', label: 'Pengaturan', icon: Settings, hasChevron: true, allowedRoles: ['admin', 'kepsek', 'guru', 'siswa'] },
-  ];
 
   const visibleNavItems = navItems.filter((item) => item.allowedRoles.includes(currentUser.role));
 
@@ -507,7 +564,7 @@ export default function App() {
               </button>
 
               {showNotifDropdown && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 py-3 z-50">
+                <div className="fixed sm:absolute right-4 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-2rem)] sm:w-80 bg-white rounded-2xl shadow-xl border border-slate-200 py-3 z-50">
                   <div className="px-4 pb-2 border-b border-slate-100 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-900">Notifikasi Terbaru</span>
                     <button
@@ -590,7 +647,7 @@ export default function App() {
                       Role: {currentUser.roleLabel}
                     </div>
                   </div>
-                  <div className="py-1 border-b border-slate-100 xl:hidden px-3 space-y-1">
+                  <div className="py-1 border-b border-slate-100 lg:hidden px-3 space-y-1">
                     <div className="text-[10px] font-bold text-slate-400 px-1">GANTI HAK AKSES (DEMO):</div>
                     {(['admin', 'kepsek', 'guru', 'siswa'] as const).map((r) => (
                       <button
@@ -652,7 +709,7 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {/* Card 1: Jumlah Siswa */}
                 <div
-                  onClick={() => currentUser.role === 'admin' && setActiveTab('data-master')}
+                  onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
                   className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#E9F7F1] via-[#F2FBF7] to-[#E2F4EC] border border-emerald-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
                 >
                   <div className="flex items-center gap-4">
@@ -675,7 +732,7 @@ export default function App() {
 
                 {/* Card 2: Jumlah Guru */}
                 <div
-                  onClick={() => currentUser.role === 'admin' && setActiveTab('data-master')}
+                  onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
                   className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EBF4FF] via-[#F4F8FF] to-[#E3F0FF] border border-blue-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
                 >
                   <div className="flex items-center gap-4">
@@ -905,7 +962,7 @@ export default function App() {
                         <h2 className="text-base font-bold text-slate-900">Akses Cepat</h2>
                       </div>
 
-                      <div className="grid grid-cols-4 gap-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                         <button
                           type="button"
                           onClick={() => setActiveTab('pembelajaran')}
@@ -931,62 +988,59 @@ export default function App() {
                             <ClipboardCheck className="w-4 h-4" />
                           </div>
                           <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Tugas Online
+                            Tugas & Ujian
                           </span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => {
-                            setExamSubTab('ujian');
-                            setActiveTab('tugas-ujian');
-                          }}
+                          onClick={() => setActiveTab('perpustakaan')}
                           className="p-2.5 rounded-xl bg-[#F3EEFF] hover:bg-[#E6DCFF] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <div className="w-8 h-8 rounded-lg bg-[#6D28D9] text-white flex items-center justify-center">
-                            <FileText className="w-4 h-4" />
+                            <Library className="w-4 h-4" />
                           </div>
                           <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Kuis & Ujian
+                            Perpustakaan Digital
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('kalender')}
+                          className="p-2.5 rounded-xl bg-[#FFF4E5] hover:bg-[#FFE8CC] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[#F59E0B] text-white flex items-center justify-center">
+                            <CalendarDays className="w-4 h-4" />
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+                            Kalender Akademik
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('rapor')}
+                          className="p-2.5 rounded-xl bg-[#E6F6F4] hover:bg-[#D1EFEA] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[#0D9488] text-white flex items-center justify-center">
+                            <FileCheck2 className="w-4 h-4" />
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+                            Cetak Rapor PDF
                           </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => setActiveTab('absensi')}
-                          className="p-2.5 rounded-xl bg-[#FFF4E5] hover:bg-[#FFE8CC] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-[#F59E0B] text-white flex items-center justify-center">
-                            <Users className="w-4 h-4" />
-                          </div>
-                          <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Absensi
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('nilai')}
-                          className="p-2.5 rounded-xl bg-[#E6F6F4] hover:bg-[#D1EFEA] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-[#0D9488] text-white flex items-center justify-center">
-                            <BarChart3 className="w-4 h-4" />
-                          </div>
-                          <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Nilai Akademik
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('jadwal')}
                           className="p-2.5 rounded-xl bg-[#EAF7ED] hover:bg-[#D7F0DD] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <div className="w-8 h-8 rounded-lg bg-[#15803D] text-white flex items-center justify-center">
-                            <Calendar className="w-4 h-4" />
+                            <UserCheck className="w-4 h-4" />
                           </div>
                           <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Jadwal Pelajaran
+                            Absensi Siswa
                           </span>
                         </button>
 
@@ -1005,14 +1059,14 @@ export default function App() {
 
                         <button
                           type="button"
-                          onClick={() => setActiveTab('pengumuman')}
+                          onClick={() => setActiveTab('riwayat')}
                           className="p-2.5 rounded-xl bg-[#F3EEFF] hover:bg-[#E5DCFF] text-center flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <div className="w-8 h-8 rounded-lg bg-[#7C3AED] text-white flex items-center justify-center">
-                            <Bell className="w-4 h-4" />
+                            <History className="w-4 h-4" />
                           </div>
                           <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-                            Pengumuman
+                            Riwayat Aktivitas
                           </span>
                         </button>
                       </div>
@@ -1070,6 +1124,36 @@ export default function App() {
               exams={exams}
               subjects={subjects}
               classes={classes}
+              onRefresh={() => fetchAllData()}
+              notify={notify}
+            />
+          )}
+
+          {(activeTab === 'kalender' ||
+            activeTab === 'perpustakaan' ||
+            activeTab === 'rapor' ||
+            activeTab === 'riwayat' ||
+            activeTab === 'backup-keamanan') && (
+            <PortalExtensionsView
+              mode={activeTab}
+              token={token}
+              user={currentUser}
+              settings={settings}
+              calendarEvents={calendarEvents}
+              libraryBooks={libraryBooks}
+              activityLogs={activityLogs}
+              backupHistory={backupHistory}
+              students={students}
+              grades={grades}
+              attendance={attendance}
+              countsSummary={{
+                teachers: teachers.length,
+                subjects: subjects.length,
+                classes: classes.length,
+                materials: materials.length,
+                assignments: assignments.length,
+                exams: exams.length,
+              }}
               onRefresh={() => fetchAllData()}
               notify={notify}
             />

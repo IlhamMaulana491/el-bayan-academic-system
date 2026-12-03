@@ -817,50 +817,52 @@ export const DataMasterView: React.FC<DataMasterProps> = ({
       {/* TAB 7: TAHUN AJARAN & SEMESTER */}
       {subTab === 'tahun-ajaran' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
-                <th className="py-3 px-4">Tahun Pelajaran</th>
-                <th className="py-3 px-4">Semester</th>
-                <th className="py-3 px-4">Periode Berjalan</th>
-                <th className="py-3 px-4">Status</th>
-                {canEdit && <th className="py-3 px-4 text-right">Aksi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {academicYears.map((ay) => (
-                <tr key={ay.id}>
-                  <td className="py-3.5 px-4 font-bold text-slate-900 tabular-nums">{ay.year}</td>
-                  <td className="py-3.5 px-4 font-semibold text-slate-700">Semester {ay.semester}</td>
-                  <td className="py-3.5 px-4 text-slate-600 tabular-nums">
-                    {ay.startDate} s/d {ay.endDate}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    {ay.isActive ? (
-                      <span className="font-bold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Berjalan
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">Arsip / Nonaktif</span>
-                    )}
-                  </td>
-                  {canEdit && (
-                    <td className="py-3.5 px-4 text-right">
-                      {!ay.isActive && (
-                        <button
-                          type="button"
-                          onClick={() => handleActivateAy(ay.id)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs cursor-pointer"
-                        >
-                          Aktifkan Semester Ini
-                        </button>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                  <th className="py-3 px-4">Tahun Pelajaran</th>
+                  <th className="py-3 px-4">Semester</th>
+                  <th className="py-3 px-4">Periode Berjalan</th>
+                  <th className="py-3 px-4">Status</th>
+                  {canEdit && <th className="py-3 px-4 text-right">Aksi</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {academicYears.map((ay) => (
+                  <tr key={ay.id}>
+                    <td className="py-3.5 px-4 font-bold text-slate-900 tabular-nums whitespace-nowrap">{ay.year}</td>
+                    <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap">Semester {ay.semester}</td>
+                    <td className="py-3.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                      {ay.startDate} s/d {ay.endDate}
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      {ay.isActive ? (
+                        <span className="font-bold text-emerald-700 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Berjalan
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Arsip / Nonaktif</span>
                       )}
                     </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    {canEdit && (
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        {!ay.isActive && (
+                          <button
+                            type="button"
+                            onClick={() => handleActivateAy(ay.id)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs cursor-pointer"
+                          >
+                            Aktifkan Semester Ini
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

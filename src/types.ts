@@ -295,6 +295,59 @@ export interface ActivityChartPoint {
   ujianOnline: number;
 }
 
+export interface AcademicCalendarEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  endDate?: string;
+  category: 'Akademik' | 'Ujian' | 'Keagamaan' | 'Libur' | 'Kegiatan Siswa';
+  location: string;
+  organizer: string;
+  description: string;
+  isImportant: boolean;
+}
+
+export interface DigitalBook {
+  id: string;
+  title: string;
+  author: string;
+  publisher: string;
+  year: string;
+  category: 'Kitab & Tafsir' | 'Buku Pelajaran' | 'Sains & Teknologi' | 'Sastra & Sejarah Islam' | 'Karya Ilmiah';
+  pages: number;
+  isbn: string;
+  coverTone: 'emerald' | 'amber' | 'blue' | 'purple' | 'teal';
+  summary: string;
+  chapters: {
+    title: string;
+    content: string;
+  }[];
+  readsCount: number;
+  createdAt: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  action: string;
+  category: 'Autentikasi' | 'Akademik' | 'Pembelajaran' | 'Forum' | 'Sistem & Keamanan';
+  target: string;
+  timestamp: string;
+  status: 'Berhasil' | 'Ditolak';
+}
+
+export interface BackupSnapshotMeta {
+  id: string;
+  fileName: string;
+  createdAt: string;
+  createdBy: string;
+  totalRecords: number;
+  sizeLabel: string;
+  checksum: string;
+}
+
 export interface DashboardPayload {
   stats: {
     studentCount: number;
@@ -317,3 +370,4 @@ export interface DashboardPayload {
   notifications: NotificationItem[];
   settings: SchoolSettings;
 }
+

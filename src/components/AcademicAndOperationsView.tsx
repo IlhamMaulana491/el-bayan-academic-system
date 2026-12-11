@@ -18,6 +18,10 @@ import {
   Building2,
   RotateCcw,
   Search,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Edit3,
 } from 'lucide-react';
 import {
   AcademicGrade,
@@ -50,7 +54,7 @@ interface AcademicOpsProps {
   subjects: Subject[];
   classes: SchoolClass[];
   onRefresh: () => Promise<void>;
-  onUserUpdated: (u: UserAccount) => void;
+  onUserUpdated: (u: UserAccount, nextToken?: string) => void;
   notify: (msg: string) => void;
 }
 
@@ -74,6 +78,49 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
 }) => {
   const canTeach = user.role === 'admin' || user.role === 'guru';
   const canAdmin = user.role === 'admin' || user.role === 'kepsek';
+  const isStrictAdmin = user.role === 'admin';
+
+  const guruSubjects = React.useMemo(() => {
+    if (user.role !== 'guru' || !user.subjectSpecialty) return subjects;
+    const spec = user.subjectSpecialty.trim().toLowerCase();
+    const matched = subjects.filter(
+      (s) => s.name.toLowerCase().includes(spec) || spec.includes(s.name.toLowerCase())
+    );
+    if (matched.length > 0) return matched;
+    return [
+      {
+        id: 'guru-specialty',
+        code: 'MAPEL',
+        name: user.subjectSpecialty,
+        category: 'Umum (Wajib)' as const,
+        gradeLevels: 'X, XI, XII',
+        teacherName: user.name,
+        hoursPerWeek: 2,
+        kkm: 75,
+      },
+    ];
+  }, [user.role, user.subjectSpecialty, user.name, subjects]);
+
+  const defaultSubject =
+    guruSubjects[0]?.name || user.subjectSpecialty || subjects[0]?.name || "Al-Qur'an Hadis";
+
+  const isOwnedByUser = (item: { teacherId?: string; teacherName?: string }) => {
+    if (user.role === 'admin' || user.role === 'kepsek') return true;
+    if (item.teacherId && item.teacherId === user.id) return true;
+    return (
+      Boolean(item.teacherName) &&
+      item.teacherName!.trim().toLowerCase() === user.name.trim().toLowerCase()
+    );
+  };
+
+  const extractError = async (res: Response, fallback: string) => {
+    try {
+      const data = await res.json();
+      return data?.error || fallback;
+    } catch {
+      return fallback;
+    }
+  };
 
   const headers = {
     'Content-Type': 'application/json',
@@ -84,12 +131,15 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // 1. ABSENSI SISWA STATE
   // ==========================================================================
   const [attClass, setAttClass] = useState('Kelas X-A');
-  const [attSubject, setAttSubject] = useState("Al-Qur'an Hadis");
+  const [attSubject, setAttSubject] = useState(defaultSubject);
   const [attDate, setAttDate] = useState('2025-12-08');
-  const [attTopic, setAttTopic] = useState("Pertemuan 15: Evaluasi Tajwid & Tahsin Al-Qur'an");
+  const [attTopic, setAttTopic] = useState(`Pertemuan Terjadwal: Evaluasi & Pendalaman Materi`);
   const classStudents = students.filter((s) => s.className === attClass).slice(0, 12);
   const [statusMap, setStatusMap] = useState<Record<string, 'Hadir' | 'Izin' | 'Sakit' | 'Alfa'>>({});
   const [noteMap, setNoteMap] = useState<Record<string, string>>({});
+
+  const [attHistoryClassFilter, setAttHistoryClassFilter] = useState<string>('Semua');
+  const [attHistorySubjectFilter, setAttHistorySubjectFilter] = useState<string>('Semua');
 
   const handleSaveAttendance = async () => {
     const entries = classStudents.map((st) => ({
@@ -113,6 +163,18 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
     if (res.ok) {
       await onRefresh();
       notify(`Data absensi ${attClass} (${attSubject}) berhasil disimpan ke database!`);
+    } else {
+      notify(await extractError(res, 'Gagal menyimpan absensi.'));
+    }
+  };
+
+  const handleDeleteAttendance = async (id: string) => {
+    const res = await apiFetch(`/api/attendance/${id}`, { method: 'DELETE', headers });
+    if (res.ok) {
+      await onRefresh();
+      notify('Jurnal absensi berhasil dihapus.');
+    } else {
+      notify(await extractError(res, 'Gagal menghapus jurnal absensi.'));
     }
   };
 
@@ -120,12 +182,15 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // 2. NILAI AKADEMIK STATE
   // ==========================================================================
   const [gradeSubFilter, setGradeSubFilter] = useState('Semua');
+  const [gradeClassFilter, setGradeClassFilter] = useState('Semua');
+  const [gradeSearch, setGradeSearch] = useState('');
   const [showAddGrade, setShowAddGrade] = useState(false);
+  const [editingGradeId, setEditingGradeId] = useState<string | null>(null);
   const [gradeForm, setGradeForm] = useState({
-    studentName: 'Nabila Azzahra Putri',
-    nisn: '0084921034',
-    className: 'Kelas X-A',
-    subjectName: "Al-Qur'an Hadis",
+    studentName: students[0]?.name || 'Nabila Azzahra Putri',
+    nisn: students[0]?.nisn || '0084921034',
+    className: students[0]?.className || 'Kelas X-A',
+    subjectName: defaultSubject,
     tugasScore: 92,
     uhScore: 90,
     utsScore: 94,
@@ -135,15 +200,34 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
 
   const handleSaveGrade = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch('/api/grades', {
-      method: 'POST',
+    const url = editingGradeId ? `/api/grades/${editingGradeId}` : '/api/grades';
+    const method = editingGradeId ? 'PUT' : 'POST';
+    const res = await apiFetch(url, {
+      method,
       headers,
       body: JSON.stringify(gradeForm),
     });
     if (res.ok) {
       await onRefresh();
       setShowAddGrade(false);
-      notify('Nilai akademik siswa berhasil dihitung dan disimpan.');
+      setEditingGradeId(null);
+      notify(
+        editingGradeId
+          ? 'Nilai akademik siswa berhasil diperbarui.'
+          : 'Nilai akademik siswa berhasil dihitung dan disimpan.'
+      );
+    } else {
+      notify(await extractError(res, 'Gagal menyimpan nilai akademik siswa.'));
+    }
+  };
+
+  const handleDeleteGrade = async (id: string) => {
+    const res = await apiFetch(`/api/grades/${id}`, { method: 'DELETE', headers });
+    if (res.ok) {
+      await onRefresh();
+      notify('Data nilai akademik berhasil dihapus.');
+    } else {
+      notify(await extractError(res, 'Gagal menghapus data nilai akademik.'));
     }
   };
 
@@ -151,14 +235,16 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // 3. JADWAL PELAJARAN STATE
   // ==========================================================================
   const [dayFilter, setDayFilter] = useState<string>('Semua');
+  const [scheduleClassFilter, setScheduleClassFilter] = useState<string>('Semua');
+  const [scheduleTeacherFilter, setScheduleTeacherFilter] = useState<string>('Semua');
   const [showAddSchedule, setShowAddSchedule] = useState(false);
   const [schForm, setSchForm] = useState({
     day: 'Senin' as ScheduleItem['day'],
     startTime: '07:00',
     endTime: '08:40',
-    subjectName: "Al-Qur'an Hadis",
+    subjectName: defaultSubject,
     className: 'Kelas X-A',
-    teacherName: 'Ustadz H. Muhammad Ridwan, Lc., M.Ag',
+    teacherName: user.role === 'guru' ? user.name : teachers[0]?.name || 'Ustadz H. Muhammad Ridwan, Lc., M.Ag',
     room: 'R.101',
     colorDot: 'emerald' as ScheduleItem['colorDot'],
   });
@@ -185,11 +271,19 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   const [showNewThread, setShowNewThread] = useState(false);
   const [threadForm, setThreadForm] = useState({
     title: '',
-    subjectName: "Al-Qur'an Hadis",
+    subjectName: defaultSubject,
     className: 'Kelas X-A',
     content: '',
   });
   const [replyInputs, setReplyInputs] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setAttSubject(defaultSubject);
+    setGradeForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setSchForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setThreadForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setScheduleTeacherFilter('Semua');
+  }, [user.id, defaultSubject]);
 
   const handleCreateThread = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,8 +295,10 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
     if (res.ok) {
       await onRefresh();
       setShowNewThread(false);
-      setThreadForm({ title: '', subjectName: "Al-Qur'an Hadis", className: 'Kelas X-A', content: '' });
+      setThreadForm({ title: '', subjectName: defaultSubject, className: 'Kelas X-A', content: '' });
       notify('Topik diskusi baru berhasil diterbitkan.');
+    } else {
+      notify(await extractError(res, 'Gagal menerbitkan topik diskusi.'));
     }
   };
 
@@ -364,13 +460,13 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
   // ==========================================================================
   // 7. PENGATURAN SEKOLAH & PROFIL STATE
   // ==========================================================================
-  const [settingsTab, setSettingsTab] = useState<'profil' | 'sekolah'>(canAdmin ? 'sekolah' : 'profil');
+  const [settingsTab, setSettingsTab] = useState<'profil' | 'sekolah'>(isStrictAdmin ? 'sekolah' : 'profil');
 
   useEffect(() => {
-    if (!canAdmin && settingsTab === 'sekolah') {
+    if (!isStrictAdmin && settingsTab === 'sekolah') {
       setSettingsTab('profil');
     }
-  }, [canAdmin, settingsTab]);
+  }, [isStrictAdmin, settingsTab]);
 
   const [profileForm, setProfileForm] = useState({
     name: user.name,
@@ -379,8 +475,11 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
     nipOrNisn: user.nipOrNisn,
     subjectSpecialty: user.subjectSpecialty || '',
     avatarUrl: user.avatarUrl || '',
+    currentPassword: '',
     newPassword: '',
+    confirmPassword: '',
   });
+  const [showProfilePw, setShowProfilePw] = useState(false);
   const [schoolForm, setSchoolForm] = useState<SchoolSettings>({ ...settings });
 
   useEffect(() => {
@@ -391,7 +490,9 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
       nipOrNisn: user.nipOrNisn,
       subjectSpecialty: user.subjectSpecialty || '',
       avatarUrl: user.avatarUrl || '',
+      currentPassword: '',
       newPassword: '',
+      confirmPassword: '',
     });
   }, [user]);
 
@@ -412,16 +513,48 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const newPw = profileForm.newPassword.trim();
+    if (newPw) {
+      if (!profileForm.currentPassword) {
+        notify('Masukkan password saat ini untuk mengganti password.');
+        return;
+      }
+      if (newPw.length < 4) {
+        notify('Password baru minimal 4 karakter.');
+        return;
+      }
+      if (profileForm.confirmPassword && newPw !== profileForm.confirmPassword.trim()) {
+        notify('Konfirmasi password baru tidak cocok.');
+        return;
+      }
+    }
     const res = await apiFetch('/api/auth/profile', {
       method: 'PUT',
       headers,
-      body: JSON.stringify(profileForm),
+      body: JSON.stringify({
+        name: profileForm.name,
+        email: profileForm.email,
+        phone: profileForm.phone,
+        nipOrNisn: profileForm.nipOrNisn,
+        subjectSpecialty: profileForm.subjectSpecialty,
+        avatarUrl: profileForm.avatarUrl,
+        currentPassword: profileForm.currentPassword || undefined,
+        newPassword: newPw || undefined,
+      }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      const data = await res.json();
-      onUserUpdated(data.user);
+      onUserUpdated(data.user, data.token);
+      setProfileForm((prev) => ({
+        ...prev,
+        currentPassword: '',
+        newPassword: '',
+        confirmPassword: '',
+      }));
       await onRefresh();
-      notify('Profil pengguna berhasil diperbarui.');
+      notify(newPw ? 'Password baru & profil akun berhasil disimpan!' : 'Profil pengguna berhasil diperbarui.');
+    } else {
+      notify(data.error || 'Gagal memperbarui profil.');
     }
   };
 
@@ -486,7 +619,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                   onChange={(e) => setAttSubject(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
                 >
-                  {subjects.map((s) => (
+                  {guruSubjects.map((s) => (
                     <option key={s.id} value={s.name}>{s.name}</option>
                   ))}
                 </select>
@@ -588,55 +721,183 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           </div>
         )}
 
-        {/* Saved Attendance Records History */}
-        <div className="space-y-3">
-          <h3 className="text-sm font-bold text-slate-800">Riwayat Jurnal Presensi Tersimpan</h3>
-          {attendance.map((rec) => {
-            const hadir = rec.entries.filter((e) => e.status === 'Hadir').length;
-            const izin = rec.entries.filter((e) => e.status === 'Izin').length;
-            const sakit = rec.entries.filter((e) => e.status === 'Sakit').length;
-            const alfa = rec.entries.filter((e) => e.status === 'Alfa').length;
-            return (
-              <div key={rec.id} className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-bold text-emerald-800">{rec.subjectName}</span> ·{' '}
-                    <span className="font-semibold text-slate-800">{rec.className}</span> ·{' '}
-                    <span className="text-slate-500">{rec.date}</span>
-                    <div className="text-slate-700 font-medium mt-0.5">{rec.topic}</div>
-                  </div>
-                  <div className="flex items-center gap-4 text-xs font-semibold tabular-nums">
-                    <span className="text-emerald-700">Hadir: {hadir}</span>
-                    <span className="text-blue-700">Izin: {izin}</span>
-                    <span className="text-amber-700">Sakit: {sakit}</span>
-                    <span className="text-red-700">Alfa: {alfa}</span>
-                  </div>
+        {/* Student Attendance Summary (for active student profile) */}
+        {user.role === 'siswa' && (() => {
+          let myHadir = 0;
+          let myIzin = 0;
+          let mySakit = 0;
+          let myAlfa = 0;
+          attendance.forEach((rec) => {
+            rec.entries.forEach((entry) => {
+              if (
+                entry.studentId === user.id ||
+                entry.nisn === user.nipOrNisn ||
+                entry.studentName.toLowerCase() === user.name.toLowerCase()
+              ) {
+                if (entry.status === 'Hadir') myHadir++;
+                if (entry.status === 'Izin') myIzin++;
+                if (entry.status === 'Sakit') mySakit++;
+                if (entry.status === 'Alfa') myAlfa++;
+              }
+            });
+          });
+          return (
+            <div className="bg-emerald-50/70 rounded-2xl p-4 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-emerald-950">
+                  Rekap Kehadiran Profil Aktif: {user.name} ({user.className || 'Semua Kelas'})
+                </div>
+                <div className="text-[11px] text-emerald-800 mt-0.5">
+                  Tercatat pada jurnal presensi seluruh kelas yang tersedia di bawah.
                 </div>
               </div>
-            );
-          })}
-        </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-bold tabular-nums">
+                <span className="px-3 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800">
+                  Hadir: {myHadir}
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-white border border-blue-200 text-blue-700">
+                  Izin: {myIzin}
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-white border border-amber-200 text-amber-700">
+                  Sakit: {mySakit}
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-white border border-red-200 text-red-700">
+                  Alfa: {myAlfa}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Saved Attendance Records History */}
+        {(() => {
+          const filteredAttendance = attendance.filter(
+            (rec) =>
+              (attHistoryClassFilter === 'Semua' || rec.className === attHistoryClassFilter) &&
+              (attHistorySubjectFilter === 'Semua' || rec.subjectName === attHistorySubjectFilter)
+          );
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Riwayat Jurnal Presensi Tersimpan ({filteredAttendance.length})
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={attHistoryClassFilter}
+                    onChange={(e) => setAttHistoryClassFilter(e.target.value)}
+                    aria-label="Filter Kelas Presensi"
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold"
+                  >
+                    <option value="Semua">Semua Kelas</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={attHistorySubjectFilter}
+                    onChange={(e) => setAttHistorySubjectFilter(e.target.value)}
+                    aria-label="Filter Mata Pelajaran Presensi"
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold"
+                  >
+                    <option value="Semua">Semua Mata Pelajaran</option>
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.name}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {filteredAttendance.length === 0 ? (
+                <div className="bg-white rounded-2xl p-6 border border-slate-200/80 text-center text-xs text-slate-500">
+                  Belum ada jurnal presensi untuk filter kelas/mata pelajaran yang dipilih.
+                </div>
+              ) : (
+                filteredAttendance.map((rec) => {
+                  const hadir = rec.entries.filter((e) => e.status === 'Hadir').length;
+                  const izin = rec.entries.filter((e) => e.status === 'Izin').length;
+                  const sakit = rec.entries.filter((e) => e.status === 'Sakit').length;
+                  const alfa = rec.entries.filter((e) => e.status === 'Alfa').length;
+                  return (
+                    <div key={rec.id} className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-bold text-emerald-800">{rec.subjectName}</span> ·{' '}
+                          <span className="font-semibold text-slate-800">{rec.className}</span> ·{' '}
+                          <span className="text-slate-500">{rec.date}</span>
+                          <div className="text-slate-700 font-medium mt-0.5">{rec.topic}</div>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs font-semibold tabular-nums">
+                          <span className="text-emerald-700">Hadir: {hadir}</span>
+                          <span className="text-blue-700">Izin: {izin}</span>
+                          <span className="text-amber-700">Sakit: {sakit}</span>
+                          <span className="text-red-700">Alfa: {alfa}</span>
+                          {canTeach && isOwnedByUser(rec) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAttendance(rec.id)}
+                              className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="Hapus Jurnal Absensi"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   }
 
   if (mode === 'nilai') {
-    const filteredGrades = grades.filter(
-      (g) => gradeSubFilter === 'Semua' || g.subjectName === gradeSubFilter
-    );
+    const q = gradeSearch.trim().toLowerCase();
+    const filteredGrades = grades.filter((g) => {
+      const matchClass = gradeClassFilter === 'Semua' || g.className === gradeClassFilter;
+      const matchSub = gradeSubFilter === 'Semua' || g.subjectName === gradeSubFilter;
+      const matchQuery =
+        !q ||
+        g.studentName.toLowerCase().includes(q) ||
+        g.nisn.toLowerCase().includes(q) ||
+        g.subjectName.toLowerCase().includes(q);
+      return matchClass && matchSub && matchQuery;
+    });
     return (
       <div className="space-y-5">
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-xl font-bold text-slate-900">Nilai Akademik & Rapor Digital Madrasah</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Rekapitulasi nilai Tugas, Ulangan Harian, PTS/UTS, PAS/UAS, serta Predikat Ketuntasan Kurikulum MA.
+              Rekapitulasi nilai Tugas, Ulangan Harian, PTS/UTS, PAS/UAS seluruh kelas ({filteredGrades.length} data nilai ditampilkan).
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={gradeSearch}
+              onChange={(e) => setGradeSearch(e.target.value)}
+              placeholder="Cari nama siswa atau NISN..."
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white w-full sm:w-48 focus:outline-none focus:border-emerald-600"
+            />
+            <select
+              value={gradeClassFilter}
+              onChange={(e) => setGradeClassFilter(e.target.value)}
+              aria-label="Filter Kelas Nilai"
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-semibold"
+            >
+              <option value="Semua">Semua Kelas</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
             <select
               value={gradeSubFilter}
               onChange={(e) => setGradeSubFilter(e.target.value)}
+              aria-label="Filter Mata Pelajaran Nilai"
               className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-semibold"
             >
               <option value="Semua">Semua Mata Pelajaran</option>
@@ -647,7 +908,21 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
             {canTeach && (
               <button
                 type="button"
-                onClick={() => setShowAddGrade(true)}
+                onClick={() => {
+                  setEditingGradeId(null);
+                  setGradeForm({
+                    studentName: students[0]?.name || 'Nabila Azzahra Putri',
+                    nisn: students[0]?.nisn || '0084921034',
+                    className: students[0]?.className || 'Kelas X-A',
+                    subjectName: defaultSubject,
+                    tugasScore: 90,
+                    uhScore: 90,
+                    utsScore: 90,
+                    uasScore: 90,
+                    description: 'Menguasai kompetensi dasar mata pelajaran dengan baik.',
+                  });
+                  setShowAddGrade(true);
+                }}
                 className="px-4 py-2 rounded-xl bg-[#065F46] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -672,6 +947,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                   <th className="py-3 px-4 text-right">Nilai Akhir</th>
                   <th className="py-3 px-4 text-center">Predikat</th>
                   <th className="py-3 px-4">Deskripsi Capaian Kompetensi</th>
+                  {canTeach && <th className="py-3 px-4 text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -692,6 +968,46 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                     </td>
                     <td className="py-3 px-4 text-center font-bold text-slate-900">{g.predicate}</td>
                     <td className="py-3 px-4 text-slate-600 max-w-xs">{g.description}</td>
+                    {canTeach && (
+                      <td className="py-3 px-4 text-right">
+                        {isOwnedByUser(g) ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingGradeId(g.id);
+                                setGradeForm({
+                                  studentName: g.studentName,
+                                  nisn: g.nisn,
+                                  className: g.className,
+                                  subjectName: g.subjectName,
+                                  tugasScore: g.tugasScore,
+                                  uhScore: g.uhScore,
+                                  utsScore: g.utsScore,
+                                  uasScore: g.uasScore,
+                                  description: g.description,
+                                });
+                                setShowAddGrade(true);
+                              }}
+                              className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+                              title="Edit Nilai Siswa"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGrade(g.id)}
+                              className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="Hapus Nilai Siswa"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -703,8 +1019,17 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-                <h3 className="text-base font-bold text-slate-900">Input Nilai Akademik Siswa</h3>
-                <button type="button" onClick={() => setShowAddGrade(false)} className="text-xs text-slate-500">
+                <h3 className="text-base font-bold text-slate-900">
+                  {editingGradeId ? 'Edit Nilai Akademik Siswa' : 'Input Nilai Akademik Siswa'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddGrade(false);
+                    setEditingGradeId(null);
+                  }}
+                  className="text-xs text-slate-500 cursor-pointer"
+                >
                   Tutup ✕
                 </button>
               </div>
@@ -725,7 +1050,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                     >
-                      {students.slice(0, 20).map((s) => (
+                      {students.map((s) => (
                         <option key={s.id} value={s.name}>{s.name} ({s.className})</option>
                       ))}
                     </select>
@@ -737,7 +1062,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                       onChange={(e) => setGradeForm({ ...gradeForm, subjectName: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                     >
-                      {subjects.map((s) => (
+                      {guruSubjects.map((s) => (
                         <option key={s.id} value={s.name}>{s.name}</option>
                       ))}
                     </select>
@@ -816,7 +1141,12 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
 
   if (mode === 'jadwal') {
     const days = ['Semua', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const filteredSch = schedules.filter((s) => dayFilter === 'Semua' || s.day === dayFilter);
+    const filteredSch = schedules.filter(
+      (s) =>
+        (dayFilter === 'Semua' || s.day === dayFilter) &&
+        (scheduleClassFilter === 'Semua' || s.className === scheduleClassFilter) &&
+        (scheduleTeacherFilter === 'Semua' || s.teacherName === scheduleTeacherFilter)
+    );
     return (
       <div className="space-y-5">
         <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -826,7 +1156,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
               Jadwal kegiatan belajar mengajar (KBM) Tahun Pelajaran {settings.activeAcademicYear} Semester {settings.activeSemester}.
             </p>
           </div>
-          {user.role === 'admin' && (
+          {isStrictAdmin && (
             <button
               type="button"
               onClick={() => setShowAddSchedule(true)}
@@ -838,19 +1168,47 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 bg-white p-2 rounded-2xl border border-slate-200/80">
-          {days.map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => setDayFilter(d)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                dayFilter === d ? 'bg-[#065F46] text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200/80">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {days.map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setDayFilter(d)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  dayFilter === d ? 'bg-[#065F46] text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {user.role !== 'guru' && (
+              <select
+                value={scheduleTeacherFilter}
+                onChange={(e) => setScheduleTeacherFilter(e.target.value)}
+                aria-label="Filter Guru Jadwal"
+                className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white max-w-[210px]"
+              >
+                <option value="Semua">Semua Guru ({teachers.length} Guru)</option>
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.name}>{t.name}</option>
+                ))}
+              </select>
+            )}
+            <select
+              value={scheduleClassFilter}
+              onChange={(e) => setScheduleClassFilter(e.target.value)}
+              aria-label="Filter Kelas Jadwal"
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
             >
-              {d}
-            </button>
-          ))}
+              <option value="Semua">Semua Kelas ({classes.length} Rombel)</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
@@ -863,7 +1221,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                   <th className="py-3 px-4">Mata Pelajaran</th>
                   <th className="py-3 px-4">Kelas & Ruang</th>
                   <th className="py-3 px-4">Guru Pengampu</th>
-                  {user.role === 'admin' && <th className="py-3 px-4 text-right">Aksi</th>}
+                  {isStrictAdmin && <th className="py-3 px-4 text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -878,7 +1236,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                       <span className="font-semibold text-emerald-700">{s.className}</span> · {s.room}
                     </td>
                     <td className="py-3.5 px-4 text-slate-600">{s.teacherName}</td>
-                    {user.role === 'admin' && (
+                    {isStrictAdmin && (
                       <td className="py-3.5 px-4 text-right">
                         <button
                           type="button"
@@ -979,6 +1337,18 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                       className="w-full px-3 py-2 rounded-xl border border-slate-300"
                     />
                   </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Guru Pengampu</label>
+                  <select
+                    value={schForm.teacherName}
+                    onChange={(e) => setSchForm({ ...schForm, teacherName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.name}>{t.name} — {t.subject}</option>
+                    ))}
+                  </select>
                 </div>
                 <div className="pt-3 flex justify-end gap-2">
                   <button type="button" onClick={() => setShowAddSchedule(false)} className="px-4 py-2 rounded-xl border border-slate-200">
@@ -1184,7 +1554,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
                       onChange={(e) => setThreadForm({ ...threadForm, subjectName: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                     >
-                      {subjects.map((s) => (
+                      {guruSubjects.map((s) => (
                         <option key={s.id} value={s.name}>{s.name}</option>
                       ))}
                     </select>
@@ -1574,7 +1944,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
-          {canAdmin && (
+          {isStrictAdmin && (
             <button
               type="button"
               onClick={() => setSettingsTab('sekolah')}
@@ -1599,7 +1969,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
         </div>
       </div>
 
-      {settingsTab === 'sekolah' && canAdmin ? (
+      {settingsTab === 'sekolah' && isStrictAdmin ? (
         <form onSubmit={handleSaveSchoolSettings} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left: Logo & Building Photo Upload */}
           <div className="lg:col-span-5 space-y-5">
@@ -1792,7 +2162,7 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
             <div className="pt-3 flex justify-end">
               <button
                 type="submit"
-                disabled={!canAdmin}
+                disabled={!isStrictAdmin}
                 className="px-6 py-2.5 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white font-bold text-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
@@ -1854,6 +2224,26 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
             </div>
           </div>
 
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-emerald-800">Username Login Akun Anda</div>
+              <div className="text-sm font-bold text-emerald-950">{user.username || user.name}</div>
+            </div>
+            {user.role === 'siswa' && (
+              <span className="text-[11px] text-emerald-800">
+                Password awal siswa: <code className="font-mono font-bold">1234</code> (ubah di bawah)
+              </span>
+            )}
+            {user.role === 'guru' && (
+              <div className="text-right">
+                <div className="text-[11px] font-semibold text-emerald-800">Mata Pelajaran Diampu</div>
+                <div className="text-xs font-bold text-emerald-950">
+                  {user.subjectSpecialty || defaultSubject}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Nama Lengkap & Gelar</label>
@@ -1895,18 +2285,65 @@ export const AcademicAndOperationsView: React.FC<AcademicOpsProps> = ({
               />
             </div>
           </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">
-              Password Baru (Kosongkan jika tidak ingin mengganti password)
-            </label>
-            <input
-              type="password"
-              value={profileForm.newPassword}
-              onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
-              placeholder="Minimal 6 karakter"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300"
-            />
+
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-slate-800">
+                <KeyRound className="w-4 h-4 text-[#065F46]" />
+                <span>Ganti Password Pribadi</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfilePw(!showProfilePw)}
+                className="text-[11px] font-semibold text-emerald-700 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                {showProfilePw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showProfilePw ? 'Sembunyikan' : 'Tampilkan'}</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Password Saat Ini
+                </label>
+                <input
+                  type={showProfilePw ? 'text' : 'password'}
+                  value={profileForm.currentPassword}
+                  onChange={(e) => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
+                  placeholder="Wajib jika ganti password"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Password Baru
+                </label>
+                <input
+                  type={showProfilePw ? 'text' : 'password'}
+                  value={profileForm.newPassword}
+                  onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
+                  placeholder="Minimal 4 karakter"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Konfirmasi Password Baru
+                </label>
+                <input
+                  type={showProfilePw ? 'text' : 'password'}
+                  value={profileForm.confirmPassword}
+                  onChange={(e) => setProfileForm({ ...profileForm, confirmPassword: e.target.value })}
+                  placeholder="Ulangi password baru"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Kosongkan kolom password jika Anda tidak ingin mengganti password saat ini.
+            </p>
           </div>
+
           <div className="pt-2 flex justify-end">
             <button
               type="submit"

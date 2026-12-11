@@ -22,7 +22,6 @@ import {
   Zap,
   ShieldCheck,
   Clock,
-  Globe,
   CheckCircle2,
   CalendarDays,
   Library,
@@ -87,22 +86,15 @@ type NavTab =
   | 'pengaturan';
 
 export default function App() {
-  const [token, setToken] = useState<string>('elbayan-token-usr-kepsek-init');
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>({
-    id: 'usr-kepsek',
-    name: 'Hj. Faiqoh Subky, S.H., M.Pd.',
-    username: 'kepsek',
-    email: 'kepsek@maelbayan.sch.id',
-    role: 'kepsek',
-    roleLabel: 'Kepala Madrasah',
-    nipOrNisn: '196904121996031002',
-    subjectSpecialty: 'Pimpinan Madrasah Aliyah EL-BAYAN',
-    phone: '0811-2233-4455',
-    status: 'Aktif',
-    createdAt: '2025-07-01',
-    avatarUrl: '/assets/aistudio/Screenshot_2026-11-04_232624_1b97b0cb.png',
-  });
-  const [showPublicLanding, setShowPublicLanding] = useState<boolean>(false);
+  const [token, setToken] = useState<string>('');
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [showPublicLanding, setShowPublicLanding] = useState<boolean>(true);
+  const [publicStats, setPublicStats] = useState<{
+    studentCount: number;
+    teacherCount: number;
+    subjectCount: number;
+    classCount: number;
+  }>({ studentCount: 342, teacherCount: 48, subjectCount: 24, classCount: 12 });
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [examSubTab, setExamSubTab] = useState<'tugas' | 'ujian'>('tugas');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -110,6 +102,9 @@ export default function App() {
   const [chartRange, setChartRange] = useState<'7d' | '30d' | 'semester'>('7d');
   const [showNotifDropdown, setShowNotifDropdown] = useState<boolean>(false);
   const [showProfileDropdown, setShowProfileDropdown] = useState<boolean>(false);
+  const [dashScheduleClassFilter, setDashScheduleClassFilter] = useState<string>('Semua');
+  const [dashScheduleDayFilter, setDashScheduleDayFilter] = useState<string>('Senin');
+  const [dashScheduleTeacherFilter, setDashScheduleTeacherFilter] = useState<string>('Semua');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [currentTimeStr, setCurrentTimeStr] = useState<string>(
     'Senin, 8 Desember 2025 | 14:30:25 WIB'
@@ -240,8 +235,22 @@ export default function App() {
   );
 
   useEffect(() => {
-    fetchAllData();
-  }, [fetchAllData]);
+    if (token) {
+      fetchAllData();
+    } else {
+      apiFetch('/api/public/overview')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data) return;
+          if (data.settings) setSettings(data.settings);
+          if (data.stats) setPublicStats(data.stats);
+          if (data.majors) setMajors(data.majors);
+          if (data.subjects) setSubjects(data.subjects);
+          if (data.announcements) setAnnouncements(data.announcements);
+        })
+        .catch(() => {});
+    }
+  }, [token, fetchAllData]);
 
   const navItems: {
     id: NavTab;
@@ -277,31 +286,6 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  const handleQuickRoleSwitch = async (role: UserRole) => {
-    try {
-      const res = await apiFetch('/api/auth/quick-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setToken(data.token);
-        setCurrentUser(data.user);
-        setSettings(data.settings);
-        setShowPublicLanding(false);
-        const rule = navItems.find((n) => n.id === activeTab);
-        if (rule && !rule.allowedRoles.includes(data.user.role)) {
-          setActiveTab('dashboard');
-        }
-        await fetchAllData(data.token);
-        notify(`Berhasil beralih ke Hak Akses: ${data.user.roleLabel} (${data.user.name})`);
-      }
-    } catch {
-      notify('Gagal mengganti hak akses.');
-    }
-  };
-
   const handleMarkNotificationsRead = async () => {
     const res = await apiFetch('/api/notifications/read-all', {
       method: 'POST',
@@ -321,9 +305,6 @@ export default function App() {
         headers: { Authorization: `Bearer ${activeTk}` },
       }).catch(() => {});
     }
-    try {
-      localStorage.removeItem('elbayan_client_auth_token');
-    } catch {}
     setToken('');
     setCurrentUser(null);
     setActiveTab('dashboard');
@@ -338,12 +319,16 @@ export default function App() {
     return (
       <LandingAndLogin
         settings={settings}
-        stats={{
-          studentCount: students.length || 342,
-          teacherCount: teachers.length || 48,
-          subjectCount: subjects.length || 24,
-          classCount: classes.length || 12,
-        }}
+        stats={
+          students.length > 0
+            ? {
+                studentCount: students.length,
+                teacherCount: teachers.length || 48,
+                subjectCount: subjects.length || 24,
+                classCount: classes.length || 12,
+              }
+            : publicStats
+        }
         majors={majors}
         subjects={subjects}
         announcements={announcements}
@@ -354,6 +339,14 @@ export default function App() {
           setCurrentUser(userObj);
           setSettings(schoolSet);
           setShowPublicLanding(false);
+          setActiveTab('dashboard');
+          if (userObj.role === 'siswa' && userObj.className) {
+            setDashScheduleClassFilter(userObj.className);
+            setDashScheduleTeacherFilter('Semua');
+          } else {
+            setDashScheduleClassFilter('Semua');
+            setDashScheduleTeacherFilter('Semua');
+          }
           await fetchAllData(newToken);
           notify(`Assalamu'alaikum ${userObj.name}, selamat datang di ${schoolSet.schoolName}!`);
         }}
@@ -365,7 +358,14 @@ export default function App() {
 
   const visibleNavItems = navItems.filter((item) => item.allowedRoles.includes(currentUser.role));
 
-  const todaySchedules = schedules.filter((s) => s.day === 'Senin').slice(0, 4);
+  const todaySchedules = schedules
+    .filter(
+      (s) =>
+        (dashScheduleDayFilter === 'Semua' || s.day === dashScheduleDayFilter) &&
+        (dashScheduleClassFilter === 'Semua' || s.className === dashScheduleClassFilter) &&
+        (dashScheduleTeacherFilter === 'Semua' || s.teacherName === dashScheduleTeacherFilter)
+    )
+    .slice(0, 5);
 
   return (
     <div className="min-h-screen bg-[#F4F7F6] flex flex-col lg:flex-row text-slate-800">
@@ -509,41 +509,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Role Switcher + Notification Bell + User Profile */}
+          {/* Right: Notification Bell + User Profile */}
           <div className="flex items-center gap-3 sm:gap-5 shrink-0">
-            {/* Role Switcher for Testing all 4 Roles + Landing Page */}
-            <div className="hidden lg:flex items-center gap-1 bg-emerald-50/90 p-1 rounded-xl border border-emerald-200">
-              <span className="text-[11px] font-bold text-emerald-900 px-2">Hak Akses:</span>
-              {([
-                { role: 'kepsek', label: 'Kepala Madrasah' },
-                { role: 'admin', label: 'Admin' },
-                { role: 'guru', label: 'Guru' },
-                { role: 'siswa', label: 'Siswa' },
-              ] as const).map((r) => (
-                <button
-                  key={r.role}
-                  type="button"
-                  onClick={() => handleQuickRoleSwitch(r.role)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    currentUser.role === r.role
-                      ? 'bg-[#065F46] text-white shadow-2xs'
-                      : 'text-slate-700 hover:text-slate-900 hover:bg-white/80'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setShowPublicLanding(true)}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-amber-900 hover:bg-amber-100/70 flex items-center gap-1 cursor-pointer"
-                title="Lihat Halaman Depan (Landing Page)"
-              >
-                <Globe className="w-3 h-3" />
-                <span>Landing Page</span>
-              </button>
-            </div>
-
             {/* Notification Bell */}
             <div className="relative">
               <button
@@ -634,7 +601,11 @@ export default function App() {
                     <span>{currentUser.name}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
                   </div>
-                  <div className="text-xs text-slate-500 font-medium">{currentUser.roleLabel}</div>
+                  <div className="text-xs text-slate-500 font-medium">
+                    {currentUser.role === 'siswa' && currentUser.className
+                      ? `${currentUser.roleLabel} · ${currentUser.className}`
+                      : currentUser.roleLabel}
+                  </div>
                 </div>
               </button>
 
@@ -646,22 +617,6 @@ export default function App() {
                     <div className="text-[11px] font-semibold text-emerald-700 mt-0.5">
                       Role: {currentUser.roleLabel}
                     </div>
-                  </div>
-                  <div className="py-1 border-b border-slate-100 lg:hidden px-3 space-y-1">
-                    <div className="text-[10px] font-bold text-slate-400 px-1">GANTI HAK AKSES (DEMO):</div>
-                    {(['admin', 'kepsek', 'guru', 'siswa'] as const).map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => {
-                          handleQuickRoleSwitch(r);
-                          setShowProfileDropdown(false);
-                        }}
-                        className="w-full text-left px-2 py-1 rounded hover:bg-emerald-50 font-medium capitalize"
-                      >
-                        Masuk sebagai {r}
-                      </button>
-                    ))}
                   </div>
                   <button
                     type="button"
@@ -705,100 +660,432 @@ export default function App() {
               {/* 1. HERO SCHOOL BUILDING BANNER */}
               <SchoolHeroBanner settings={settings} />
 
-              {/* 2. FOUR STATISTIC CARDS (DYNAMIC FROM DATABASE, MATCHING REFERENCE IMAGE) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {/* Card 1: Jumlah Siswa */}
-                <div
-                  onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
-                  className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#E9F7F1] via-[#F2FBF7] to-[#E2F4EC] border border-emerald-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-13 h-13 rounded-2xl bg-[#0B8457] text-white flex items-center justify-center shadow-xs shrink-0">
-                      <Users className="w-7 h-7" />
+              {/* STUDENT PORTAL INFO BAR (Shows active logged-in student & link to change own password) */}
+              {currentUser.role === 'siswa' && (
+                <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#065F46] border border-emerald-200 flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-6 h-6" />
                     </div>
                     <div>
-                      <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
-                        {students.length}
+                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                        Portal Siswa Terautentikasi • Semua Kelas & Jurusan
                       </div>
-                      <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
-                        Jumlah Siswa
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                        {currentUser.name}{' '}
+                        <span className="font-semibold text-emerald-800">
+                          ({currentUser.className || 'Siswa'} · NISN {currentUser.nipOrNisn})
+                        </span>
                       </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Username Anda: <strong className="text-slate-700">{currentUser.username || currentUser.name}</strong>. Demi keamanan akun, Anda berhak mengganti password sendiri kapan saja.
+                      </p>
                     </div>
                   </div>
-                  <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
-                    <span>↑ 5%</span>
-                  </div>
-                </div>
 
-                {/* Card 2: Jumlah Guru */}
-                <div
-                  onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
-                  className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EBF4FF] via-[#F4F8FF] to-[#E3F0FF] border border-blue-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-13 h-13 rounded-2xl bg-[#1D7AFC] text-white flex items-center justify-center shadow-xs shrink-0">
-                      <GraduationCap className="w-7 h-7" />
-                    </div>
-                    <div>
-                      <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
-                        {teachers.length}
-                      </div>
-                      <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
-                        Jumlah Guru
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
-                    <span>↑ 2%</span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pengaturan')}
+                    className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#065F46] border border-emerald-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Ganti Password & Profil
+                  </button>
                 </div>
+              )}
 
-                {/* Card 3: Mata Pelajaran */}
-                <div
-                  onClick={() => setActiveTab('pembelajaran')}
-                  className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#FFF6E5] via-[#FFF9EE] to-[#FDEFD6] border border-amber-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-13 h-13 rounded-2xl bg-[#F59E0B] text-white flex items-center justify-center shadow-xs shrink-0">
-                      <BookOpen className="w-7 h-7" />
+              {/* GURU PERSONAL PROFILE CARD (Personal Dashboard for Logged-in Teacher) */}
+              {currentUser.role === 'guru' && (
+                <div className="bg-white rounded-2xl p-5 border border-emerald-200/80 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-4">
+                    <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-emerald-700/30 bg-[#043927] text-white flex items-center justify-center font-bold text-lg shrink-0 shadow-2xs">
+                      {currentUser.avatarUrl ? (
+                        <img
+                          src={currentUser.avatarUrl}
+                          alt={currentUser.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-top"
+                        />
+                      ) : (
+                        <span>
+                          {currentUser.name
+                            .split(' ')
+                            .map((n) => n[0])
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .join('')}
+                        </span>
+                      )}
                     </div>
-                    <div>
-                      <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
-                        {subjects.length}
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                        Dashboard Pribadi Dewan Guru · {currentUser.status}
                       </div>
-                      <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
-                        Mata Pelajaran
+                      <h2 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                        {currentUser.name}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                        <span>
+                          NIP: <strong className="font-mono text-slate-800">{currentUser.nipOrNisn || '-'}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Mata Pelajaran Diampu:{' '}
+                          <strong className="text-emerald-800">
+                            {currentUser.subjectSpecialty || subjects[0]?.name || 'Mata Pelajaran'}
+                          </strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Username: <strong className="font-mono text-slate-800">@{currentUser.username}</strong>
+                        </span>
                       </div>
+                      <p className="text-[11px] text-slate-500">
+                        Anda mengelola materi, tugas, ujian CBT, presensi, dan nilai akademik khusus mata pelajaran yang Anda ampu ({currentUser.email}).
+                      </p>
                     </div>
                   </div>
-                  <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
-                    <span>↑ 1%</span>
-                  </div>
-                </div>
 
-                {/* Card 4: Kelas */}
-                <div
-                  onClick={() => setActiveTab('jadwal')}
-                  className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#F3EEFF] via-[#F7F4FF] to-[#ECE4FF] border border-purple-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-13 h-13 rounded-2xl bg-[#6D28D9] text-white flex items-center justify-center shadow-xs shrink-0">
-                      <Building2 className="w-7 h-7" />
-                    </div>
-                    <div>
-                      <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
-                        {classes.length}
-                      </div>
-                      <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
-                        Kelas
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-xs font-bold text-slate-600 flex items-center gap-0.5 tabular-nums">
-                    <span>↑ 0%</span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pembelajaran')}
+                      className="px-3.5 py-2 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Kelola Materi Saya
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('nilai')}
+                      className="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Input Nilai
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pengaturan')}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#065F46] border border-emerald-200 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Profil & Ganti Password
+                    </button>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {/* ADMIN & KEPALA SEKOLAH ROLE WORKSPACE BANNER */}
+              {currentUser.role === 'kepsek' && (() => {
+                const avgGrade =
+                  grades.length > 0
+                    ? (grades.reduce((sum, g) => sum + (g.finalScore || 0), 0) / grades.length).toFixed(1)
+                    : '0.0';
+                const totalAttEntries = attendance.reduce((sum, a) => sum + (a.entries?.length || 0), 0);
+                const presentAttEntries = attendance.reduce(
+                  (sum, a) => sum + (a.entries || []).filter((e) => e.status === 'Hadir').length,
+                  0
+                );
+                const attendanceRate =
+                  totalAttEntries > 0 ? Math.round((presentAttEntries / totalAttEntries) * 100) : 100;
+                const activeTeachersCount = teachers.filter((t) => t.active !== false).length;
+
+                return (
+                  <div className="bg-white rounded-2xl p-4 sm:p-5 border border-amber-200/80 shadow-2xs space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-start sm:items-center gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold uppercase tracking-wider text-amber-700">
+                            Dashboard Monitoring Pimpinan Kepala Sekolah
+                          </div>
+                          <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                            {currentUser.name} · <span className="font-mono text-slate-700">NIP {currentUser.nipOrNisn}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Pantau aktivitas pembelajaran, data guru & siswa, laporan capaian akademik, dan perkembangan madrasah secara real-time.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('data-master')}
+                          className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          Data Guru & Siswa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('laporan')}
+                          className="px-3.5 py-2 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          Laporan Akademik
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('riwayat')}
+                          className="px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          Aktivitas Sistem
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100 text-xs tabular-nums">
+                      <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                        <div className="text-[11px] text-slate-500">Rata-Rata Nilai Madrasah</div>
+                        <div className="text-lg font-extrabold text-[#065F46] mt-0.5">{avgGrade}</div>
+                        <div className="text-[11px] text-slate-600">Dari {grades.length} data nilai tercatat</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100">
+                        <div className="text-[11px] text-slate-500">Tingkat Kehadiran Siswa</div>
+                        <div className="text-lg font-extrabold text-blue-700 mt-0.5">{attendanceRate}%</div>
+                        <div className="text-[11px] text-slate-600">{attendance.length} sesi presensi terekam</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-100">
+                        <div className="text-[11px] text-slate-500">Aktivitas Pembelajaran</div>
+                        <div className="text-lg font-extrabold text-amber-700 mt-0.5">
+                          {materials.length + assignments.length + exams.length} Konten
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {materials.length} materi · {assignments.length + exams.length} tugas/CBT
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-100">
+                        <div className="text-[11px] text-slate-500">SDM Guru & Rombel</div>
+                        <div className="text-lg font-extrabold text-purple-700 mt-0.5">
+                          {activeTeachersCount} Guru
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {students.length} siswa di {classes.length} kelas aktif
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {currentUser.role === 'admin' && (
+                <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#065F46] border border-emerald-200 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                        Dashboard Administrator Sistem Penuh
+                      </div>
+                      <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                        {currentUser.name} · <span className="font-mono text-emerald-800">@{currentUser.username}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Kontrol penuh akun guru & siswa, data akademik, kelas, mata pelajaran, pengaturan sistem, serta backup & restore database.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('data-master')}
+                      className="px-3.5 py-2 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Manajemen Akun & Master
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pengaturan')}
+                      className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Pengaturan Sistem
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('backup-keamanan')}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#065F46] border border-emerald-200 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Backup Database
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 2. FOUR STATISTIC CARDS (DYNAMIC FROM DATABASE, PERSONALIZED FOR GURU) */}
+              {currentUser.role === 'guru' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {/* Card 1: Materi Saya */}
+                  <div
+                    onClick={() => setActiveTab('pembelajaran')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#E9F7F1] via-[#F2FBF7] to-[#E2F4EC] border border-emerald-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#0B8457] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <BookOpen className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {materials.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Materi Pelajaran Saya
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Tugas & Ujian Saya */}
+                  <div
+                    onClick={() => setActiveTab('tugas-ujian')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EBF4FF] via-[#F4F8FF] to-[#E3F0FF] border border-blue-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#1D7AFC] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <ClipboardCheck className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {assignments.length + exams.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Tugas & Ujian Saya
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 3: Mata Pelajaran Diampu */}
+                  <div
+                    onClick={() => setActiveTab('nilai')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#FFF6E5] via-[#FFF9EE] to-[#FDEFD6] border border-amber-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-13 h-13 rounded-2xl bg-[#F59E0B] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <GraduationCap className="w-7 h-7" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-base sm:text-lg font-extrabold text-slate-900 leading-tight truncate">
+                          {currentUser.subjectSpecialty || subjects[0]?.name || 'Mata Pelajaran'}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Mapel Diampu ({grades.length} Nilai)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 4: Jadwal Mengajar Saya */}
+                  <div
+                    onClick={() => setActiveTab('jadwal')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#F3EEFF] via-[#F7F4FF] to-[#ECE4FF] border border-purple-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#6D28D9] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <Calendar className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {schedules.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Jadwal Mengajar Saya
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {/* Card 1: Jumlah Siswa */}
+                  <div
+                    onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#E9F7F1] via-[#F2FBF7] to-[#E2F4EC] border border-emerald-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#0B8457] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <Users className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {students.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Jumlah Siswa
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
+                      <span>↑ 5%</span>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Jumlah Guru */}
+                  <div
+                    onClick={() => ['admin', 'kepsek'].includes(currentUser.role) && setActiveTab('data-master')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EBF4FF] via-[#F4F8FF] to-[#E3F0FF] border border-blue-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#1D7AFC] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <GraduationCap className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {teachers.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Jumlah Guru
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
+                      <span>↑ 2%</span>
+                    </div>
+                  </div>
+
+                  {/* Card 3: Mata Pelajaran */}
+                  <div
+                    onClick={() => setActiveTab('pembelajaran')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#FFF6E5] via-[#FFF9EE] to-[#FDEFD6] border border-amber-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#F59E0B] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <BookOpen className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {subjects.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Mata Pelajaran
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-xs font-bold text-[#0B8457] flex items-center gap-0.5 tabular-nums">
+                      <span>↑ 1%</span>
+                    </div>
+                  </div>
+
+                  {/* Card 4: Kelas */}
+                  <div
+                    onClick={() => setActiveTab('jadwal')}
+                    className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#F3EEFF] via-[#F7F4FF] to-[#ECE4FF] border border-purple-200/70 shadow-2xs flex items-center justify-between cursor-pointer hover:shadow-sm transition-all"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="w-13 h-13 rounded-2xl bg-[#6D28D9] text-white flex items-center justify-center shadow-xs shrink-0">
+                        <Building2 className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="text-2xl sm:text-[28px] font-extrabold text-slate-900 leading-none tabular-nums">
+                          {classes.length}
+                        </div>
+                        <div className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
+                          Kelas
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-xs font-bold text-slate-600 flex items-center gap-0.5 tabular-nums">
+                      <span>↑ 0%</span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* 3. MIDDLE & BOTTOM BENTO GRID WITH RIGHT ISLAMIC QUOTE CARD (MATCHING REFERENCE IMAGE) */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
@@ -835,49 +1122,100 @@ export default function App() {
                     {/* Jadwal Pelajaran Hari Ini */}
                     <div className="lg:col-span-5 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-2xs flex flex-col justify-between">
                       <div>
-                        <div className="flex items-center justify-between mb-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                           <div className="flex items-center gap-2.5">
                             <div className="w-7 h-7 rounded-lg bg-emerald-50 text-[#065F46] flex items-center justify-center">
                               <Calendar className="w-4 h-4" />
                             </div>
                             <h2 className="text-base font-bold text-slate-900">
-                              Jadwal Pelajaran Hari Ini
+                              Jadwal Pelajaran
                             </h2>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              value={dashScheduleDayFilter}
+                              onChange={(e) => setDashScheduleDayFilter(e.target.value)}
+                              className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold bg-slate-50 text-slate-700"
+                            >
+                              {['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Semua'].map((d) => (
+                                <option key={d} value={d}>
+                                  {d}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={dashScheduleClassFilter}
+                              onChange={(e) => setDashScheduleClassFilter(e.target.value)}
+                              className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold bg-slate-50 text-slate-700 max-w-[110px]"
+                            >
+                              <option value="Semua">Semua Kelas</option>
+                              {classes.map((c) => (
+                                <option key={c.id} value={c.name}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            {currentUser.role !== 'guru' && (
+                              <select
+                                value={dashScheduleTeacherFilter}
+                                onChange={(e) => setDashScheduleTeacherFilter(e.target.value)}
+                                aria-label="Filter Guru Jadwal Dashboard"
+                                className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold bg-slate-50 text-slate-700 max-w-[125px]"
+                              >
+                                <option value="Semua">Semua Guru</option>
+                                {teachers.map((t) => (
+                                  <option key={t.id} value={t.name}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         </div>
 
                         <div className="divide-y divide-slate-100">
-                          {todaySchedules.map((sch, idx) => {
-                            const dotColors = [
-                              'bg-[#059669]',
-                              'bg-[#2563EB]',
-                              'bg-[#F59E0B]',
-                              'bg-[#6D28D9]',
-                            ];
-                            return (
-                              <div
-                                key={sch.id}
-                                className="py-3 flex items-center justify-between gap-2 text-xs"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <span
-                                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                      dotColors[idx % dotColors.length]
-                                    }`}
-                                  />
-                                  <span className="text-slate-600 font-medium tabular-nums whitespace-nowrap">
-                                    {sch.startTime} – {sch.endTime}
-                                  </span>
-                                  <span className="font-bold text-slate-900 truncate ml-1">
-                                    {sch.subjectName}
+                          {todaySchedules.length === 0 ? (
+                            <div className="py-6 text-center text-xs text-slate-400">
+                              Belum ada jadwal untuk filter kelas/hari/guru ini. Pilih "Semua" atau lihat jadwal lengkap.
+                            </div>
+                          ) : (
+                            todaySchedules.map((sch, idx) => {
+                              const dotColors = [
+                                'bg-[#059669]',
+                                'bg-[#2563EB]',
+                                'bg-[#F59E0B]',
+                                'bg-[#6D28D9]',
+                              ];
+                              return (
+                                <div
+                                  key={sch.id}
+                                  className="py-3 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                        dotColors[idx % dotColors.length]
+                                      }`}
+                                    />
+                                    <span className="text-slate-600 font-medium tabular-nums whitespace-nowrap">
+                                      {sch.startTime} – {sch.endTime}
+                                    </span>
+                                    <div className="min-w-0 ml-1">
+                                      <div className="font-bold text-slate-900 truncate">
+                                        {sch.subjectName}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 truncate">
+                                        {sch.teacherName}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold text-[11px] whitespace-nowrap shrink-0">
+                                    {sch.className}
                                   </span>
                                 </div>
-                                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold text-[11px] whitespace-nowrap shrink-0">
-                                  {sch.className}
-                                </span>
-                              </div>
-                            );
-                          })}
+                              );
+                            })
+                          )}
                         </div>
                       </div>
 
@@ -1181,7 +1519,10 @@ export default function App() {
               subjects={subjects}
               classes={classes}
               onRefresh={() => fetchAllData()}
-              onUserUpdated={(u) => setCurrentUser(u)}
+              onUserUpdated={(u, nextTk) => {
+                setCurrentUser(u);
+                if (nextTk) setToken(nextTk);
+              }}
               notify={notify}
             />
           )}

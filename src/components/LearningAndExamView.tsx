@@ -189,13 +189,68 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   onRefresh,
   notify,
 }) => {
+  const guruSubjects = React.useMemo(() => {
+    if (user.role !== 'guru' || !user.subjectSpecialty) return subjects;
+    const spec = user.subjectSpecialty.trim().toLowerCase();
+    const matched = subjects.filter(
+      (s) => s.name.toLowerCase().includes(spec) || spec.includes(s.name.toLowerCase())
+    );
+    if (matched.length > 0) return matched;
+    return [
+      {
+        id: 'guru-specialty',
+        code: 'MAPEL',
+        name: user.subjectSpecialty,
+        category: 'Umum (Wajib)' as const,
+        gradeLevels: 'X, XI, XII',
+        teacherName: user.name,
+        hoursPerWeek: 2,
+        kkm: 75,
+      },
+    ];
+  }, [user.role, user.subjectSpecialty, user.name, subjects]);
+
+  const defaultSubject =
+    guruSubjects[0]?.name || user.subjectSpecialty || subjects[0]?.name || "Al-Qur'an Hadis";
+
+  const isOwnedByUser = (item: { teacherId?: string; teacherName: string }) => {
+    if (user.role === 'admin' || user.role === 'kepsek') return true;
+    if (item.teacherId && item.teacherId === user.id) return true;
+    return item.teacherName.trim().toLowerCase() === user.name.trim().toLowerCase();
+  };
+
   const [subTab, setSubTab] = useState<'tugas' | 'ujian'>(initialSubTab);
   const [subjectFilter, setSubjectFilter] = useState('Semua');
+  const [classFilter, setClassFilter] = useState('Semua');
+  const [teacherFilter, setTeacherFilter] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const matchesClassFilter = (itemClass: string, filterClass: string) => {
+    if (filterClass === 'Semua') return true;
+    if (itemClass === filterClass || itemClass === 'Semua Kelas') return true;
+    const isSpecificSection = /Kelas\s+(XII|XI|X)-[A-Z]|Kelas\s+(XII|XI|X)-(MIPA|IPS|Keagamaan)\s+\d+/i.test(
+      itemClass
+    );
+    if (!isSpecificSection) {
+      const itemLevel = itemClass.match(/^Kelas\s+(XII|XI|X)\b/i)?.[1]?.toUpperCase();
+      const filterLevel = filterClass.match(/^Kelas\s+(XII|XI|X)\b/i)?.[1]?.toUpperCase();
+      if (itemLevel && filterLevel && itemLevel === filterLevel) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  useEffect(() => {
+    setMatForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setAsgForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setExamForm((prev) => ({ ...prev, subjectName: defaultSubject }));
+    setTeacherFilter('Semua');
+  }, [user.id, defaultSubject]);
 
   // Modals for Materi
   const [selectedMaterial, setSelectedMaterial] = useState<LearningMaterial | null>(null);
@@ -229,7 +284,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   const [showAddMaterial, setShowAddMaterial] = useState(false);
   const [matForm, setMatForm] = useState({
     title: '',
-    subjectName: "Al-Qur'an Hadis",
+    subjectName: defaultSubject,
     className: 'Kelas X-A',
     category: 'Modul PDF' as LearningMaterial['category'],
     description: '',
@@ -243,7 +298,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   const [showAddAsg, setShowAddAsg] = useState(false);
   const [asgForm, setAsgForm] = useState({
     title: '',
-    subjectName: "Al-Qur'an Hadis",
+    subjectName: defaultSubject,
     className: 'Kelas X-A',
     dueDate: '2025-12-18',
     description: '',
@@ -263,7 +318,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   const [showAddExam, setShowAddExam] = useState(false);
   const [examForm, setExamForm] = useState({
     title: '',
-    subjectName: "Al-Qur'an Hadis",
+    subjectName: defaultSubject,
     className: 'Kelas X-A',
     examType: 'Ulangan Harian' as OnlineExam['examType'],
     durationMinutes: 45,
@@ -367,6 +422,15 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     notify(`File "${mat.fileName}" berhasil diunduh.`);
   };
 
+  const extractError = async (res: Response, fallback: string) => {
+    try {
+      const data = await res.json();
+      return data?.error || fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await apiFetch('/api/materials', {
@@ -379,7 +443,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
       setShowAddMaterial(false);
       setMatForm({
         title: '',
-        subjectName: "Al-Qur'an Hadis",
+        subjectName: defaultSubject,
         className: 'Kelas X-A',
         category: 'Modul PDF',
         description: '',
@@ -389,6 +453,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
         fileDataUrl: '',
       });
       notify('Materi pembelajaran berhasil diunggah ke database.');
+    } else {
+      notify(await extractError(res, 'Gagal mengunggah materi pembelajaran.'));
     }
   };
 
@@ -397,6 +463,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     if (res.ok) {
       await onRefresh();
       notify('Materi pembelajaran berhasil dihapus.');
+    } else {
+      notify(await extractError(res, 'Gagal menghapus materi pembelajaran.'));
     }
   };
 
@@ -410,7 +478,18 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     if (res.ok) {
       await onRefresh();
       setShowAddAsg(false);
+      setAsgForm({
+        title: '',
+        subjectName: defaultSubject,
+        className: 'Kelas X-A',
+        dueDate: '2025-12-18',
+        description: '',
+        maxScore: 100,
+        attachmentName: 'Panduan_Tugas_MA_ElBayan.pdf',
+      });
       notify('Tugas online baru berhasil diterbitkan.');
+    } else {
+      notify(await extractError(res, 'Gagal menerbitkan tugas online.'));
     }
   };
 
@@ -419,6 +498,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     if (res.ok) {
       await onRefresh();
       notify('Tugas online berhasil dihapus.');
+    } else {
+      notify(await extractError(res, 'Gagal menghapus tugas online.'));
     }
   };
 
@@ -427,6 +508,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     if (res.ok) {
       await onRefresh();
       notify('Paket ujian CBT berhasil dihapus.');
+    } else {
+      notify(await extractError(res, 'Gagal menghapus paket ujian CBT.'));
     }
   };
 
@@ -468,6 +551,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
       setActiveSubmitAsg(null);
       setSubmitForm({ answerText: '', fileName: '', fileDataUrl: '' });
       notify('Tugas Anda berhasil dikumpulkan dan tercatat di sistem!');
+    } else {
+      notify(await extractError(res, 'Gagal mengumpulkan tugas.'));
     }
   };
 
@@ -488,6 +573,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
       setActiveGradeAsg(updatedAsg);
       await onRefresh();
       notify('Nilai dan feedback tugas siswa berhasil disimpan.');
+    } else {
+      notify(await extractError(res, 'Gagal menyimpan nilai tugas.'));
     }
   };
 
@@ -523,7 +610,19 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
     if (res.ok) {
       await onRefresh();
       setShowAddExam(false);
+      setExamForm({
+        title: '',
+        subjectName: defaultSubject,
+        className: 'Kelas X-A',
+        examType: 'Ulangan Harian',
+        durationMinutes: 45,
+        date: '2025-12-16',
+        startTime: '08:00 WIB',
+        passingScore: 78,
+      });
       notify('Paket ujian CBT berhasil dibuat.');
+    } else {
+      notify(await extractError(res, 'Gagal membuat paket ujian CBT.'));
     }
   };
 
@@ -782,13 +881,16 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   // MODE 1: MATERI PEMBELAJARAN VIEW
   // ============================================================================
   if (mode === 'materi') {
+    const materialTeachers = Array.from(new Set(materials.map((m) => m.teacherName).filter(Boolean)));
     const filteredMaterials = materials.filter((m) => {
       const matchSub = subjectFilter === 'Semua' || m.subjectName === subjectFilter;
+      const matchCls = matchesClassFilter(m.className, classFilter);
+      const matchTeacher = teacherFilter === 'Semua' || m.teacherName === teacherFilter;
       const matchQ =
         m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         m.subjectName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         m.teacherName.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchSub && matchQ;
+      return matchSub && matchCls && matchTeacher && matchQ;
     });
 
     return (
@@ -797,7 +899,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
           <div>
             <h2 className="text-xl font-bold text-slate-900">Materi Pembelajaran & Modul Digital</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Akses bahan ajar kurikulum Madrasah Aliyah, kitab rujukan, slide presentasi, dan modul praktikum.
+              Akses bahan ajar kurikulum Madrasah Aliyah, kitab rujukan, slide presentasi, dan modul praktikum untuk semua kelas.
             </p>
           </div>
           {canManage && (
@@ -813,8 +915,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
         </div>
 
         {/* Filter & Search */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="relative w-full sm:w-80">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <div className="relative w-full lg:w-80">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -824,11 +926,24 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
               className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
             />
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-xs text-slate-500 whitespace-nowrap">Mata Pelajaran:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              aria-label="Filter Kelas Materi"
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
+            >
+              <option value="Semua">Semua Kelas</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
             <select
               value={subjectFilter}
               onChange={(e) => setSubjectFilter(e.target.value)}
+              aria-label="Filter Mata Pelajaran Materi"
               className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-medium text-slate-700"
             >
               <option value="Semua">Semua Mata Pelajaran</option>
@@ -838,6 +953,21 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                 </option>
               ))}
             </select>
+            {user.role !== 'guru' && (
+              <select
+                value={teacherFilter}
+                onChange={(e) => setTeacherFilter(e.target.value)}
+                aria-label="Filter Guru Pengampu Materi"
+                className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-medium text-slate-700 max-w-[200px]"
+              >
+                <option value="Semua">Semua Guru Pengampu</option>
+                {materialTeachers.map((tName) => (
+                  <option key={tName} value={tName}>
+                    {tName}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -909,14 +1039,16 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                       <Download className="w-3.5 h-3.5" />
                       <span>Unduh File</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMaterial(mat.id)}
-                      className="p-2 rounded-xl text-red-600 hover:bg-red-50 cursor-pointer"
-                      title="Hapus Materi"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {isOwnedByUser(mat) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMaterial(mat.id)}
+                        className="p-2 rounded-xl text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Hapus Materi"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1213,7 +1345,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                       onChange={(e) => setMatForm({ ...matForm, subjectName: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                     >
-                      {subjects.map((s) => (
+                      {guruSubjects.map((s) => (
                         <option key={s.id} value={s.name}>{s.name}</option>
                       ))}
                     </select>
@@ -1281,17 +1413,34 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
   // ============================================================================
   // MODE 2: TUGAS ONLINE & UJIAN ONLINE (CBT)
   // ============================================================================
+  const filteredAssignments = assignments.filter((a) => matchesClassFilter(a.className, classFilter));
+  const filteredExams = exams.filter((e) => matchesClassFilter(e.className, classFilter));
+
   return (
     <div className="space-y-5">
-      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Tugas Terstruktur & Ujian Online (CBT)</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Pengumpulan tugas siswa, pemeriksaan nilai oleh guru, serta evaluasi ujian berbasis komputer (Pilihan Ganda & Essay).
+            Pengumpulan tugas siswa, pemeriksaan nilai oleh guru, serta evaluasi ujian berbasis komputer untuk seluruh kelas.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            aria-label="Filter Kelas Tugas dan Ujian"
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
+          >
+            <option value="Semua">Semua Kelas</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
             <button
               type="button"
@@ -1300,7 +1449,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                 subTab === 'tugas' ? 'bg-[#065F46] text-white shadow-xs' : 'text-slate-600'
               }`}
             >
-              Tugas Online ({assignments.length})
+              Tugas Online ({filteredAssignments.length})
             </button>
             <button
               type="button"
@@ -1309,7 +1458,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                 subTab === 'ujian' ? 'bg-[#065F46] text-white shadow-xs' : 'text-slate-600'
               }`}
             >
-              Kuis & Ujian CBT ({exams.length})
+              Kuis & Ujian CBT ({filteredExams.length})
             </button>
           </div>
 
@@ -1329,8 +1478,13 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
       {/* SUB-TAB 1: TUGAS ONLINE */}
       {subTab === 'tugas' && (
         <div className="space-y-4">
-          {assignments.map((asg) => {
-            const mySubmission = asg.submissions.find((s) => s.studentName === user.name);
+          {filteredAssignments.map((asg) => {
+            const mySubmission = asg.submissions.find(
+              (s) =>
+                s.studentId === user.id ||
+                (user.nipOrNisn && s.studentNisn === user.nipOrNisn) ||
+                s.studentName.toLowerCase() === user.name.toLowerCase()
+            );
             return (
               <div
                 key={asg.id}
@@ -1386,7 +1540,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                     <span>{mySubmission ? 'Perbarui Jawaban Tugas' : 'Kumpulkan Tugas'}</span>
                   </button>
 
-                  {canManage && (
+                  {canManage && isOwnedByUser(asg) && (
                     <>
                       <button
                         type="button"
@@ -1415,7 +1569,13 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
       {/* SUB-TAB 2: UJIAN ONLINE (CBT) */}
       {subTab === 'ujian' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {exams.map((exm) => (
+          {filteredExams.map((exm) => {
+            const myAttempt = exm.attempts.find(
+              (att) =>
+                att.studentId === user.id ||
+                att.studentName.toLowerCase() === user.name.toLowerCase()
+            );
+            return (
             <div
               key={exm.id}
               className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between"
@@ -1433,6 +1593,15 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                   </div>
                   <div>Jadwal Pelaksanaan: {exm.date} Pukul {exm.startTime}</div>
                 </div>
+
+                {myAttempt && (
+                  <div className="mt-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs flex items-center justify-between text-emerald-950 tabular-nums">
+                    <span className="font-semibold">Hasil Anda ({user.name})</span>
+                    <span className="font-extrabold text-emerald-800">
+                      Skor: {myAttempt.totalScore} (PG: {myAttempt.pgScore})
+                    </span>
+                  </div>
+                )}
 
                 {exm.attempts.length > 0 && (
                   <div className="mt-3 pt-3 border-t border-slate-100">
@@ -1463,7 +1632,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                   <Play className="w-3.5 h-3.5" />
                   <span>Kerjakan Ujian CBT</span>
                 </button>
-                {canManage && (
+                {canManage && isOwnedByUser(exm) && (
                   <>
                     <button
                       type="button"
@@ -1484,7 +1653,8 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1664,7 +1834,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                     onChange={(e) => setAsgForm({ ...asgForm, subjectName: e.target.value })}
                     className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white"
                   >
-                    {subjects.map((s) => (
+                    {guruSubjects.map((s) => (
                       <option key={s.id} value={s.name}>{s.name}</option>
                     ))}
                   </select>
@@ -1744,7 +1914,7 @@ export const LearningAndExamView: React.FC<LearningAndExamProps> = ({
                     onChange={(e) => setExamForm({ ...examForm, subjectName: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                   >
-                    {subjects.map((s) => (
+                    {guruSubjects.map((s) => (
                       <option key={s.id} value={s.name}>{s.name}</option>
                     ))}
                   </select>

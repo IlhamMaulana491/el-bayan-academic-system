@@ -1,24 +1,23 @@
 import React, { useState } from 'react';
 import {
-  BookOpen,
   GraduationCap,
   ShieldCheck,
-  Users,
   Award,
   ArrowRight,
-  Lock,
+  ArrowLeft,
   UserCheck,
-  CheckCircle2,
   Eye,
   EyeOff,
   LogIn,
-  Sparkles,
-  Calendar,
-  FileText,
-  Building2,
 } from 'lucide-react';
 import { MadrasahLogo } from './IslamicVisuals.tsx';
-import { Announcement, Major, SchoolSettings, Subject, UserRole } from '../types.ts';
+import {
+  Announcement,
+  Major,
+  SchoolSettings,
+  Subject,
+  UserRole,
+} from '../types.ts';
 import { apiFetch } from '../utils/api.ts';
 
 interface PublicOverviewProps {
@@ -38,6 +37,58 @@ interface PublicOverviewProps {
   isLoggedIn?: boolean;
 }
 
+const ROLE_OPTIONS: {
+  id: UserRole;
+  order: number;
+  label: string;
+  subtitle: string;
+  identifierLabel: string;
+  identifierPlaceholder: string;
+  helperText: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'siswa',
+    order: 1,
+    label: 'Siswa',
+    subtitle: 'Kelas X–XII',
+    identifierLabel: 'Username / Nama Siswa / NISN / Email',
+    identifierPlaceholder: 'Masukkan username, nama lengkap, NISN, atau email siswa',
+    helperText: 'Masuk sebagai Siswa menggunakan akun terdaftar untuk mengakses materi, tugas, CBT, nilai, dan rapor.',
+    icon: GraduationCap,
+  },
+  {
+    id: 'guru',
+    order: 2,
+    label: 'Guru',
+    subtitle: 'Dewan Guru',
+    identifierLabel: 'Username / Email / NIP Guru',
+    identifierPlaceholder: 'Contoh: baihaqi, nama@maelbayan.sch.id, atau NIP',
+    helperText: 'Seluruh guru yang terdaftar dapat masuk menggunakan akun pribadi untuk mengelola mapel & kelasnya.',
+    icon: UserCheck,
+  },
+  {
+    id: 'admin',
+    order: 3,
+    label: 'Admin',
+    subtitle: 'Administrator',
+    identifierLabel: 'Username / Email Admin',
+    identifierPlaceholder: 'Masukkan username atau email Administrator',
+    helperText: 'Kelola penuh akun guru & siswa, data akademik, kelas, mata pelajaran, pengaturan sistem, serta backup database.',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'kepsek',
+    order: 4,
+    label: 'Kepala Sekolah',
+    subtitle: 'Pimpinan MA',
+    identifierLabel: 'Username / Email / NIP Kepala Sekolah',
+    identifierPlaceholder: 'Masukkan username, email, atau NIP Kepala Sekolah',
+    helperText: 'Pantau aktivitas pembelajaran, data guru & siswa, laporan akademik, dan perkembangan madrasah.',
+    icon: Award,
+  },
+];
+
 export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
   settings,
   stats,
@@ -49,27 +100,52 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
   onBackToDashboard,
   isLoggedIn = false,
 }) => {
-  const [showLoginModal, setShowLoginModal] = useState(initialShowLogin);
-  const [identifier, setIdentifier] = useState('admin');
-  const [password, setPassword] = useState('password123');
+  const [showLoginPage, setShowLoginPage] = useState(initialShowLogin);
+  const [selectedRole, setSelectedRole] = useState<UserRole>('siswa');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const activeRoleMeta = ROLE_OPTIONS.find((r) => r.id === selectedRole) || ROLE_OPTIONS[0];
+
+  const openCentralLogin = () => {
+    setErrorMsg('');
+    setPassword('');
+    setShowLoginPage(true);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleFormLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!identifier.trim()) {
+      setErrorMsg(`Masukkan ${activeRoleMeta.identifierLabel} terlebih dahulu.`);
+      return;
+    }
+    if (!password) {
+      setErrorMsg('Password wajib diisi.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          selectedRole,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         setErrorMsg(data.error || 'Gagal masuk ke sistem.');
       } else {
+        setPassword('');
         onLoginSuccess(data.token, data.user, data.settings);
       }
     } catch {
@@ -79,27 +155,164 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
     }
   };
 
-  const handleQuickRoleLogin = async (role: UserRole) => {
-    setErrorMsg('');
-    setLoading(true);
-    try {
-      const res = await apiFetch('/api/auth/quick-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal masuk.');
-      } else {
-        onLoginSuccess(data.token, data.user, data.settings);
-      }
-    } catch {
-      setErrorMsg('Gangguan koneksi ke server.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // ============================================================================
+  // HALAMAN LOGIN TERPUSAT (SINGLE UNIFIED LOGIN PAGE FOR 4 ROLES)
+  // ============================================================================
+  if (showLoginPage) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-[#022C22] via-[#043927] to-[#065F46] flex flex-col">
+        {/* Top Bar Compact */}
+        <header className="border-b border-emerald-800/60 bg-[#043927]/80 backdrop-blur-xs">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setShowLoginPage(false)}
+              className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-100 hover:text-[#FBBF24] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Kembali ke Beranda</span>
+            </button>
+
+            <div className="flex items-center gap-2.5 text-white whitespace-nowrap">
+              <MadrasahLogo logoUrl={settings.logoUrl} size="sm" />
+              <span className="text-sm sm:text-base font-bold tracking-tight">
+                {settings.shortName} <span className="text-[#FBBF24]">Portal</span>
+              </span>
+            </div>
+          </div>
+        </header>
+
+        {/* Centered Unified Login Card */}
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-900/20">
+            <div className="bg-gradient-to-br from-[#043927] to-[#065F46] px-6 py-6 text-center text-white">
+              <div className="flex justify-center mb-3">
+                <MadrasahLogo logoUrl={settings.logoUrl} size="md" />
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+                Login Terpusat {settings.schoolName}
+              </h1>
+              <p className="text-xs text-emerald-100/90 italic mt-1">“{settings.slogan}”</p>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-5">
+              {/* Role Selector: 1. Siswa, 2. Guru, 3. Admin, 4. Kepala Sekolah */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-2">
+                  Pilih Role Pengguna (4 Peran Resmi)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {ROLE_OPTIONS.map((roleOpt) => {
+                    const Icon = roleOpt.icon;
+                    const isSelected = selectedRole === roleOpt.id;
+                    return (
+                      <button
+                        key={roleOpt.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRole(roleOpt.id);
+                          setErrorMsg('');
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                          isSelected
+                            ? 'bg-[#065F46] text-white border-[#065F46] ring-2 ring-[#F59E0B]/70 shadow-xs'
+                            : 'bg-slate-50 hover:bg-emerald-50/60 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        <div
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'bg-white/15 text-[#FBBF24]'
+                              : 'bg-white border border-slate-200 text-[#065F46]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold leading-tight truncate">
+                            {roleOpt.order}. {roleOpt.label}
+                          </div>
+                          <div
+                            className={`text-[10px] truncate mt-0.5 ${
+                              isSelected ? 'text-emerald-100' : 'text-slate-500'
+                            }`}
+                          >
+                            {roleOpt.subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                  {errorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleFormLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    {activeRoleMeta.identifierLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder={activeRoleMeta.identifierPlaceholder}
+                    autoComplete="username"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                    {activeRoleMeta.helperText}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan password akun Anda"
+                      autoComplete="current-password"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600 pr-10"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3 px-4 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white font-semibold text-sm transition-colors shadow-sm cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>
+                    {loading ? 'Memverifikasi Kredensial...' : `Masuk sebagai ${activeRoleMeta.label}`}
+                  </span>
+                </button>
+              </form>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F4F7F6] text-slate-800 flex flex-col">
@@ -130,9 +343,9 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
             </a>
           </nav>
 
-          {/* Zone 3: 1 Primary CTA button */}
-          <div className="flex items-center shrink-0">
-            {isLoggedIn && onBackToDashboard ? (
+          {/* Zone 3: Return to Dashboard action only when already signed in (Hero holds sole login button) */}
+          {isLoggedIn && onBackToDashboard && (
+            <div className="flex items-center shrink-0">
               <button
                 type="button"
                 onClick={onBackToDashboard}
@@ -140,17 +353,8 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
               >
                 Kembali ke Dashboard
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowLoginModal(true)}
-                className="px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-slate-950 font-semibold text-xs sm:text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>Masuk Portal</span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -172,51 +376,33 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
               Sistem manajemen pembelajaran terpadu Madrasah Aliyah EL-BAYAN yang mengintegrasikan materi kurikulum Kemenag RI, penugasan terstruktur, Computer Based Test (CBT), rekap presensi, dan evaluasi akademik secara real-time.
             </p>
 
-            {/* Primary CTA & Role Quick Access */}
+            {/* Primary CTA: Single Login Button + Secondary Curriculum Anchor */}
             <div className="pt-2 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowLoginModal(true)}
-                className="px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-slate-950 font-bold text-sm transition-all shadow-md flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>Masuk E-Learning Sekarang</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {isLoggedIn && onBackToDashboard ? (
+                <button
+                  type="button"
+                  onClick={onBackToDashboard}
+                  className="px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-slate-950 font-bold text-sm transition-all shadow-md flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>Kembali ke Dashboard</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openCentralLogin}
+                  className="px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-slate-950 font-bold text-sm transition-all shadow-md flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>Masuk E-Learning Sekarang</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
               <a
                 href="#kurikulum"
                 className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium text-sm border border-white/20 transition-all whitespace-nowrap shrink-0"
               >
                 Jelajahi Kurikulum MA
               </a>
-            </div>
-
-            {/* Direct 4-Role Instant Demo Access Bar */}
-            <div className="pt-4 border-t border-emerald-700/60">
-              <p className="text-xs text-emerald-200 mb-2.5 font-medium">
-                Simulasi Langsung 4 Hak Akses (Klik untuk masuk otomatis):
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {([
-                  { role: 'admin', label: 'Dashboard Admin', sub: 'Ilham Maulana, S.Kom' },
-                  { role: 'kepsek', label: 'Kepala Madrasah', sub: settings.headmasterName || 'Hj. Faiqoh Subky, S.H., M.Pd.' },
-                  { role: 'guru', label: 'Dashboard Guru', sub: 'Ust. M. Ridwan' },
-                  { role: 'siswa', label: 'Dashboard Siswa', sub: 'Nabila Azzahra' },
-                ] as const).map((item) => (
-                  <button
-                    key={item.role}
-                    type="button"
-                    onClick={() => handleQuickRoleLogin(item.role)}
-                    disabled={loading}
-                    className="p-2.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-500/30 text-left transition-all cursor-pointer group"
-                  >
-                    <div className="text-xs font-bold text-[#FBBF24] group-hover:text-amber-300 flex items-center justify-between">
-                      <span className="truncate">{item.label}</span>
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0 opacity-75 group-hover:translate-x-0.5 transition-transform" />
-                    </div>
-                    <div className="text-[11px] text-emerald-100/80 truncate mt-0.5">{item.sub}</div>
-                  </button>
-                ))}
-              </div>
             </div>
           </div>
 
@@ -372,14 +558,13 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
             <p className="text-xs font-semibold text-emerald-700">Informasi Resmi Madrasah</p>
             <h2 className="text-2xl font-bold text-slate-900 mt-1">Pengumuman Akademik Terbaru</h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowLoginModal(true)}
-            className="text-sm font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer"
+          <a
+            href="#beranda"
+            className="text-sm font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 whitespace-nowrap shrink-0"
           >
-            <span>Masuk untuk Selengkapnya</span>
+            <span>Portal Utama</span>
             <ArrowRight className="w-4 h-4" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -414,125 +599,6 @@ export const LandingAndLogin: React.FC<PublicOverviewProps> = ({
           </div>
         </div>
       </footer>
-
-      {/* Login Modal */}
-      {showLoginModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-emerald-900/20 animate-in fade-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="bg-gradient-to-br from-[#043927] to-[#065F46] p-6 text-center text-white relative">
-              <button
-                type="button"
-                onClick={() => setShowLoginModal(false)}
-                className="absolute top-4 right-4 text-emerald-200 hover:text-white text-xs font-medium px-2.5 py-1 rounded-lg bg-black/20 cursor-pointer"
-              >
-                Tutup ✕
-              </button>
-              <div className="flex justify-center mb-3">
-                <MadrasahLogo logoUrl={settings.logoUrl} size="md" />
-              </div>
-              <h2 className="text-xl font-bold tracking-tight">Login {settings.schoolName}</h2>
-              <p className="text-xs text-emerald-100/90 italic mt-1">“{settings.slogan}”</p>
-            </div>
-
-            <div className="p-6 space-y-5">
-              {errorMsg && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                  {errorMsg}
-                </div>
-              )}
-
-              <form onSubmit={handleFormLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Username / Email / NIP / NISN
-                  </label>
-                  <input
-                    type="text"
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="Contoh: admin, kepsek, guru, siswa"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Masukkan password"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600 pr-10"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white font-semibold text-sm transition-colors shadow-sm cursor-pointer"
-                >
-                  {loading ? 'Memverifikasi Kredensial...' : 'Masuk ke E-Learning'}
-                </button>
-              </form>
-
-              {/* Quick Demo Account Selector */}
-              <div className="pt-4 border-t border-slate-200">
-                <p className="text-xs font-semibold text-slate-600 mb-2.5 text-center">
-                  Pilih Role untuk Masuk Instan (Password: <code className="font-mono">password123</code>):
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickRoleLogin('admin')}
-                    className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-semibold text-left transition-colors cursor-pointer"
-                  >
-                    <div>1. Admin Madrasah</div>
-                    <div className="text-[10px] font-normal text-emerald-700">Ilham Maulana, S.Kom</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickRoleLogin('kepsek')}
-                    className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold text-left transition-colors cursor-pointer"
-                  >
-                    <div>2. Kepala Madrasah</div>
-                    <div className="text-[10px] font-normal text-amber-700">{settings.headmasterName || 'Hj. Faiqoh Subky, S.H., M.Pd.'}</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickRoleLogin('guru')}
-                    className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-semibold text-left transition-colors cursor-pointer"
-                  >
-                    <div>3. Guru Mapel</div>
-                    <div className="text-[10px] font-normal text-blue-700">Ust. H. M. Ridwan, Lc.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickRoleLogin('siswa')}
-                    className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 text-xs font-semibold text-left transition-colors cursor-pointer"
-                  >
-                    <div>4. Siswa Kelas X-A</div>
-                    <div className="text-[10px] font-normal text-purple-700">Nabila Azzahra Putri</div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

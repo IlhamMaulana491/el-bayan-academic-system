@@ -81,12 +81,14 @@ export interface TeacherData {
   id: string;
   nip: string;
   name: string;
+  username?: string;
   email: string;
   phone: string;
   subject: string;
   education: string;
   status: 'PNS' | 'GTY' | 'Honorer';
   active: boolean;
+  avatarUrl?: string;
 }
 
 export interface StudentData {
@@ -107,6 +109,7 @@ export interface LearningMaterial {
   title: string;
   subjectName: string;
   className: string;
+  teacherId?: string;
   teacherName: string;
   category: 'Modul PDF' | 'Presentasi' | 'Video Pembelajaran' | 'Kitab & Referensi';
   description: string;
@@ -144,6 +147,7 @@ export interface Assignment {
   title: string;
   subjectName: string;
   className: string;
+  teacherId?: string;
   teacherName: string;
   dueDate: string;
   description: string;
@@ -189,6 +193,7 @@ export interface OnlineExam {
   title: string;
   subjectName: string;
   className: string;
+  teacherId?: string;
   teacherName: string;
   examType: 'Ulangan Harian' | 'UTS / PTS' | 'UAS / PAS' | 'Ujian Madrasah';
   durationMinutes: number;
@@ -205,6 +210,7 @@ export interface AttendanceRecord {
   date: string;
   className: string;
   subjectName: string;
+  teacherId?: string;
   teacherName: string;
   topic: string;
   entries: {
@@ -223,6 +229,8 @@ export interface AcademicGrade {
   studentName: string;
   className: string;
   subjectName: string;
+  teacherId?: string;
+  teacherName?: string;
   semester: string;
   tugasScore: number;
   uhScore: number;

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   BookOpen,
@@ -243,10 +243,16 @@ export const PortalExtensionsView: React.FC<PortalExtensionsProps> = ({
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [raporClassFilter, setRaporClassFilter] = useState<string>('Semua');
 
+  useEffect(() => {
+    setSelectedStudentId('');
+    if (user.role === 'siswa' && user.className) {
+      setRaporClassFilter('Semua');
+    }
+  }, [user.id, user.role, user.className]);
+
   const activeRaporStudent = useMemo(() => {
-    if (user.role === 'siswa') return defaultStudent;
     return students.find((s) => s.id === selectedStudentId) || defaultStudent;
-  }, [students, selectedStudentId, defaultStudent, user.role]);
+  }, [students, selectedStudentId, defaultStudent]);
 
   const raporStudentGrades = useMemo(() => {
     if (!activeRaporStudent) return [];
@@ -337,6 +343,30 @@ export const PortalExtensionsView: React.FC<PortalExtensionsProps> = ({
         finalScore: 89.5,
         predicate: 'B' as const,
         description: 'Terampil menyusun teks argumentasi dan karya tulis ilmiah.',
+      },
+      {
+        id: 'r-6',
+        studentId: activeRaporStudent.id,
+        nisn: activeRaporStudent.nisn,
+        studentName: activeRaporStudent.name,
+        className: activeRaporStudent.className,
+        subjectName: activeRaporStudent.major?.includes('IPS')
+          ? 'Ekonomi'
+          : activeRaporStudent.major?.includes('Keagamaan')
+          ? 'Ushul Fikih'
+          : 'Fisika',
+        semester: `${settings.activeSemester} ${settings.activeAcademicYear}`,
+        tugasScore: 91,
+        uhScore: 89,
+        utsScore: 90,
+        uasScore: 92,
+        finalScore: 90.5,
+        predicate: 'A' as const,
+        description: activeRaporStudent.major?.includes('IPS')
+          ? 'Memahami mekanisme pasar, akuntansi dasar, dan prinsip ekonomi syariah.'
+          : activeRaporStudent.major?.includes('Keagamaan')
+          ? 'Menguasai kaidah ushuliyyah dan metode istinbath hukum Islam dengan baik.'
+          : 'Mampu menganalisis konsep kinematika, dinamika, dan penerapannya.',
       },
     ];
   }, [activeRaporStudent, grades, settings]);
@@ -1133,13 +1163,13 @@ export const PortalExtensionsView: React.FC<PortalExtensionsProps> = ({
   }
 
   // ============================================================================
-  // RENDER MODE 3: CETAK RAPOR PDF (UNTUK SEMUA PERAN, SISWA HANYA RAPOR SENDIRI)
+  // RENDER MODE 3: CETAK RAPOR PDF (UNIVERSAL SEMUA SISWA & KELAS)
   // ============================================================================
   if (mode === 'rapor') {
     const classNames = Array.from(new Set(students.map((s) => s.className)));
-    const selectableStudents = students
-      .filter((s) => raporClassFilter === 'Semua' || s.className === raporClassFilter)
-      .slice(0, 60);
+    const selectableStudents = students.filter(
+      (s) => raporClassFilter === 'Semua' || s.className === raporClassFilter
+    );
 
     let sakitCount = 0;
     let izinCount = 0;
@@ -1175,40 +1205,47 @@ export const PortalExtensionsView: React.FC<PortalExtensionsProps> = ({
               Cetak Rapor Digital & Unduh Hasil Belajar (PDF)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {user.role === 'siswa'
-                ? 'Lihat rekapitulasi capaian hasil belajar resmi Anda dan unduh langsung dalam format PDF.'
-                : 'Pilih peserta didik berdasarkan kelas untuk meninjau dan mengunduh Laporan Hasil Belajar (Rapor PDF).'}
+              {user.role === 'guru'
+                ? `Tinjau dan unduh Rapor PDF peserta didik pada mata pelajaran ${user.subjectSpecialty || 'yang Anda ampu'}.`
+                : 'Pilih kelas atau peserta didik dari seluruh kelas di MA EL-BAYAN untuk meninjau dan mengunduh Rapor PDF resmi.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {user.role !== 'siswa' && (
-              <>
-                <select
-                  value={raporClassFilter}
-                  onChange={(e) => setRaporClassFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                >
-                  <option value="Semua">Semua Kelas</option>
-                  {classNames.map((cn) => (
-                    <option key={cn} value={cn}>
-                      {cn}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={activeRaporStudent?.id || ''}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white max-w-[230px]"
-                >
-                  {selectableStudents.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} ({st.className})
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
+            <select
+              value={raporClassFilter}
+              onChange={(e) => {
+                const nextClass = e.target.value;
+                setRaporClassFilter(nextClass);
+                if (nextClass !== 'Semua') {
+                  const firstInClass = students.find((s) => s.className === nextClass);
+                  if (firstInClass) setSelectedStudentId(firstInClass.id);
+                } else {
+                  setSelectedStudentId('');
+                }
+              }}
+              aria-label="Filter Kelas Rapor"
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+            >
+              <option value="Semua">Semua Kelas ({students.length} Siswa)</option>
+              {classNames.map((cn) => (
+                <option key={cn} value={cn}>
+                  {cn}
+                </option>
+              ))}
+            </select>
+            <select
+              value={activeRaporStudent?.id || ''}
+              onChange={(e) => setSelectedStudentId(e.target.value)}
+              aria-label="Pilih Siswa Rapor"
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white max-w-[240px]"
+            >
+              {selectableStudents.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name} ({st.className})
+                </option>
+              ))}
+            </select>
 
             <button
               type="button"

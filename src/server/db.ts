@@ -36,6 +36,7 @@ import {
 export interface UserWithHash extends UserAccount {
   passwordHash: string;
   salt: string;
+  sessionVersion?: number;
 }
 
 export interface DatabaseSchema {
@@ -114,26 +115,38 @@ function generateInitialStudents(): StudentData[] {
     { name: 'Kelas XII-Keagamaan', major: 'Keagamaan (MAK)' },
   ];
 
-  const firstNamesL = ['Ahmad', 'Muhammad', 'Rizki', 'Fajar', 'Zaidan', 'Rafi', 'Naufal', 'Syauqi', 'Haikal', 'Dzaki', 'Irfan', 'Adنان', 'Fikri', 'Azka', 'Hilmi', 'Salman'];
+  const firstNamesL = ['Ahmad', 'Muhammad', 'Rizki', 'Fajar', 'Zaidan', 'Rafi', 'Naufal', 'Syauqi', 'Haikal', 'Dzaki', 'Irfan', 'Adnan', 'Fikri', 'Azka', 'Hilmi', 'Salman'];
+  const middleNamesL = ['Arif', 'Bagus', 'Cahya', 'Dharma', 'Faris', 'Ghalib', 'Hanif', 'Ihsan', 'Jauhar', 'Kamil', 'Latif', 'Mansur', 'Nizar', 'Qasim', 'Rasyid', 'Thoriq'];
   const lastNamesL = ['Firdaus', 'Hidayatullah', 'Maulana', 'Ramadhan', 'Al-Farisi', 'Pratama', 'Muttaqin', 'Habibie', 'Mubarok', 'Hakim', 'Setiawan', 'Nashrullah'];
   const firstNamesP = ['Siti', 'Nurul', 'Aisyah', 'Syifa', 'Nadia', 'Kayla', 'Salma', 'Hasna', 'Rifda', 'Laila', 'Shofia', 'Dinda', 'Yasmin', 'Aqila', 'Wardah', 'Afifah'];
+  const middleNamesP = ['Amalia', 'Balqis', 'Dahlia', 'Farhana', 'Ghina', 'Hana', 'Inayah', 'Jihan', 'Kamila', 'Luthfiyah', 'Marwa', 'Naila', 'Qisthi', 'Rahma', 'Safira', 'Zahira'];
   const lastNamesP = ['Az-Zahra', 'Khumaira', 'Ramadhani', 'Salsabila', 'Qonita', 'Maharani', 'Fauziah', 'Mardhiyah', 'Hidayah', 'Lestari', 'Nabilah', 'Fitriani'];
 
   const totalTarget = 342;
   const students = [...namedStudents];
+  const seenNames = new Set(namedStudents.map((s) => s.name.toLowerCase()));
 
   for (let i = namedStudents.length + 1; i <= totalTarget; i++) {
     const isMale = i % 2 === 0;
     const cls = classesList[i % classesList.length];
     const fn = isMale ? firstNamesL[i % firstNamesL.length] : firstNamesP[i % firstNamesP.length];
     const ln = isMale ? lastNamesL[(i * 3) % lastNamesL.length] : lastNamesP[(i * 3) % lastNamesP.length];
+    const midPool = isMale ? middleNamesL : middleNamesP;
+    let candidateName = `${fn} ${ln}`;
+    let step = 0;
+    while (seenNames.has(candidateName.toLowerCase())) {
+      const mid = midPool[(i + step) % midPool.length];
+      candidateName = step < midPool.length ? `${fn} ${mid} ${ln}` : `${fn} ${mid} ${ln} ${step - midPool.length + 2}`;
+      step++;
+    }
+    seenNames.add(candidateName.toLowerCase());
     const nisn = `00849${String(30000 + i)}`;
     const nis = `2526${String(10000 + i)}`;
     students.push({
       id: `std-${i}`,
       nisn,
       nis,
-      name: `${fn} ${ln}`,
+      name: candidateName,
       gender: isMale ? 'L' : 'P',
       className: cls.name,
       major: cls.major,
@@ -169,7 +182,7 @@ function generateInitialTeachers(): TeacherData[] {
   ];
   const names = [
     'Ustadz H. Zainuddin, Lc.', 'Ustadzah Halimah Sa\'diyah, S.Ag.', 'Drs. H. Anwar Sadat',
-    'taufik Hidayat, S.E., M.M.', 'Sri Wahyuni, S.Sos., M.Pd', 'Agung Prasetyo, S.Pd',
+    'Taufik Hidayat, S.E., M.M.', 'Sri Wahyuni, S.Sos., M.Pd', 'Agung Prasetyo, S.Pd',
     'M. Lukmanul Hakim, S.Pd.I', 'Nadia Fakhira, S.Si', 'Faisal Rahman, S.Or',
     'Siti Khadijah, S.Pd', 'Ustadz Syarif Hidayatullah, Al-Hafidz', 'Rudi Hermawan, S.Kom'
   ];
@@ -194,11 +207,154 @@ function generateInitialTeachers(): TeacherData[] {
   return teachers;
 }
 
+export function deriveTeacherUsername(
+  teacher: Pick<TeacherData, 'id' | 'name' | 'email' | 'username'>,
+  usedUsernames: Set<string>
+): string {
+  if (teacher.id === 'tchr-1') {
+    usedUsernames.add('guru');
+    return 'guru';
+  }
+  const emailPrefix = String(teacher.email || '')
+    .split('@')[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '');
+  const slugName = String(teacher.name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 24);
+  const rawPreferred = String(teacher.username || '').trim();
+  const base = (rawPreferred && !rawPreferred.includes(' ') ? rawPreferred.toLowerCase() : '') || emailPrefix || slugName || teacher.id;
+
+  let candidate = base;
+  let counter = 2;
+  while (usedUsernames.has(candidate.toLowerCase())) {
+    candidate = `${base}${counter}`;
+    counter++;
+  }
+  usedUsernames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function syncAllTeacherAccounts(db: DatabaseSchema): boolean {
+  let changed = false;
+  if (!Array.isArray(db.teachers)) return false;
+  if (!Array.isArray(db.users)) db.users = [];
+
+  const usedUsernames = new Set<string>(
+    db.users
+      .filter((u) => u.role !== 'guru')
+      .map((u) => String(u.username || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  // Reserve existing guru usernames that are not legacy full-name placeholders
+  for (const u of db.users) {
+    if (u.role === 'guru' && u.username) {
+      if (u.id === 'usr-guru' || (u.username !== u.name && !u.username.includes(' '))) {
+        usedUsernames.add(u.username.toLowerCase());
+      }
+    }
+  }
+
+  for (const teacher of db.teachers) {
+    const targetId = teacher.id === 'tchr-1' ? 'usr-guru' : `usr-${teacher.id}`;
+    const existing = db.users.find(
+      (u) =>
+        u.id === targetId ||
+        (u.role === 'guru' &&
+          (u.nipOrNisn === teacher.nip ||
+            (teacher.email && u.email.toLowerCase() === teacher.email.toLowerCase())))
+    );
+
+    if (existing) {
+      const desiredStatus: UserAccount['status'] = teacher.active === false ? 'Nonaktif' : 'Aktif';
+      if (existing.status !== desiredStatus) {
+        existing.status = desiredStatus;
+        changed = true;
+      }
+      if (!existing.sessionVersion) {
+        existing.sessionVersion = 1;
+        changed = true;
+      }
+      if (existing.id !== 'usr-guru' && (!existing.username || existing.username === existing.name)) {
+        const nextUname = deriveTeacherUsername(teacher, usedUsernames);
+        existing.username = nextUname;
+        teacher.username = nextUname;
+        changed = true;
+      } else if (teacher.username !== existing.username) {
+        teacher.username = existing.username;
+        changed = true;
+      }
+      if (!existing.subjectSpecialty && teacher.subject) {
+        existing.subjectSpecialty = teacher.subject;
+        changed = true;
+      }
+      if (!existing.avatarUrl && teacher.avatarUrl) {
+        existing.avatarUrl = teacher.avatarUrl;
+        changed = true;
+      } else if (!teacher.avatarUrl && existing.avatarUrl) {
+        teacher.avatarUrl = existing.avatarUrl;
+        changed = true;
+      }
+    } else {
+      const username = deriveTeacherUsername(teacher, usedUsernames);
+      if (teacher.username !== username) {
+        teacher.username = username;
+      }
+      const pw = hashPassword(teacher.id === 'tchr-1' ? 'password123' : '1234');
+      db.users.push({
+        id: targetId,
+        name: teacher.name,
+        username,
+        email: teacher.email || `${username}@maelbayan.sch.id`,
+        role: 'guru',
+        roleLabel: 'Guru',
+        nipOrNisn: teacher.nip,
+        subjectSpecialty: teacher.subject,
+        phone: teacher.phone || '0812-0000-0000',
+        avatarUrl: teacher.avatarUrl,
+        status: teacher.active === false ? 'Nonaktif' : 'Aktif',
+        createdAt: new Date().toISOString().slice(0, 10),
+        passwordHash: pw.hash,
+        salt: pw.salt,
+        sessionVersion: 1,
+      });
+      changed = true;
+    }
+  }
+
+  // Ensure seeded grades carry teacherName based on curriculum subject assignment
+  if (Array.isArray(db.grades) && Array.isArray(db.subjects)) {
+    for (const grd of db.grades) {
+      if (!grd.teacherName) {
+        const matchedSub = db.subjects.find(
+          (s) => s.name.toLowerCase() === grd.subjectName.toLowerCase()
+        );
+        if (matchedSub?.teacherName) {
+          grd.teacherName = matchedSub.teacherName;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Clean up any legacy operator role accounts if present in persisted database
+  const beforeOperatorCleanup = db.users.length;
+  db.users = db.users.filter((u) => (u.role as string) !== 'operator' && u.id !== 'usr-operator');
+  if (db.users.length !== beforeOperatorCleanup) {
+    changed = true;
+  }
+
+  return changed;
+}
+
 export function createInitialDatabase(): DatabaseSchema {
   const adminPw = hashPassword('password123');
   const kepsekPw = hashPassword('password123');
   const guruPw = hashPassword('password123');
-  const siswaPw = hashPassword('password123');
+  const siswaPw = hashPassword('1234');
 
   const subjects: Subject[] = [
     { id: 'sub-1', code: 'PAI-QH', name: "Al-Qur'an Hadis", category: 'PAI & Bahasa Arab', gradeLevels: 'X, XI, XII', teacherName: 'Ustadz H. Muhammad Ridwan, Lc., M.Ag', hoursPerWeek: 4, kkm: 78 },
@@ -242,7 +398,7 @@ export function createInitialDatabase(): DatabaseSchema {
     { id: 'cls-12', name: 'Kelas XII-Keagamaan', level: 'XII', majorCode: 'MAK', homeroomTeacher: 'Hj. Siti Maryam, S.Ag., M.Pd', roomNumber: 'Gedung C - R.304', capacity: 30, studentCount: 28 },
   ];
 
-  return {
+  const dbInit: DatabaseSchema = {
     settings: {
       schoolName: 'E-Learning MA EL-BAYAN',
       shortName: 'MA EL-BAYAN',
@@ -277,6 +433,7 @@ export function createInitialDatabase(): DatabaseSchema {
         createdAt: '2025-07-01',
         passwordHash: adminPw.hash,
         salt: adminPw.salt,
+        sessionVersion: 1,
       },
       {
         id: 'usr-kepsek',
@@ -293,6 +450,7 @@ export function createInitialDatabase(): DatabaseSchema {
         createdAt: '2025-07-01',
         passwordHash: kepsekPw.hash,
         salt: kepsekPw.salt,
+        sessionVersion: 1,
       },
       {
         id: 'usr-guru',
@@ -308,11 +466,12 @@ export function createInitialDatabase(): DatabaseSchema {
         createdAt: '2025-07-01',
         passwordHash: guruPw.hash,
         salt: guruPw.salt,
+        sessionVersion: 1,
       },
       {
         id: 'usr-siswa',
         name: 'Nabila Azzahra Putri',
-        username: 'siswa',
+        username: 'Nabila Azzahra Putri',
         email: 'nabila.azzahra@maelbayan.sch.id',
         role: 'siswa',
         roleLabel: 'Siswa',
@@ -324,6 +483,7 @@ export function createInitialDatabase(): DatabaseSchema {
         createdAt: '2025-07-14',
         passwordHash: siswaPw.hash,
         salt: siswaPw.salt,
+        sessionVersion: 1,
       },
     ],
     academicYears: [
@@ -652,6 +812,40 @@ export function createInitialDatabase(): DatabaseSchema {
           { studentId: 'std-8', nisn: '0084921041', studentName: 'Luthfi Maulana Ibrahim', status: 'Sakit', note: 'Sakit' },
         ],
       },
+      {
+        id: 'attd-3',
+        date: '2025-12-08',
+        className: 'Kelas X-B',
+        subjectName: 'Fisika',
+        teacherName: 'Bambang Suryono, S.Si., M.Pd',
+        topic: 'Pertemuan 14: Hukum Kekekalan Energi Mekanik',
+        entries: [
+          { studentId: 'std-9', nisn: '0084921042', studentName: 'Zahra Amalia Fitri', status: 'Hadir', note: 'Aktif praktikum' },
+          { studentId: 'std-10', nisn: '0084921043', studentName: 'Ilham Nur Wahid', status: 'Hadir', note: 'Hadir tepat waktu' },
+        ],
+      },
+      {
+        id: 'attd-4',
+        date: '2025-12-08',
+        className: 'Kelas XI-Keagamaan',
+        subjectName: 'Ushul Fikih',
+        teacherName: 'Ustadz H. Zainuddin, Lc.',
+        topic: 'Pertemuan 12: Qiyas & Maslahah Mursalah dalam Konteks Modern',
+        entries: [
+          { studentId: 'std-12', nisn: '0074921045', studentName: 'Muhammad Hafidz Qurani', status: 'Hadir', note: 'Presentasi kelompok sangat baik' },
+        ],
+      },
+      {
+        id: 'attd-5',
+        date: '2025-12-08',
+        className: 'Kelas XII-MIPA 1',
+        subjectName: 'Biologi',
+        teacherName: 'Dr. Rina Wulandari, M.Pd',
+        topic: 'Pertemuan 15: Genetika & Sintesis Protein',
+        entries: [
+          { studentId: 'std-13', nisn: '0064921046', studentName: 'Aulia Rahman Siddiq', status: 'Hadir', note: 'Tepat waktu' },
+        ],
+      },
     ],
     grades: [
       { id: 'grd-1', studentId: 'std-1', nisn: '0084921034', studentName: 'Nabila Azzahra Putri', className: 'Kelas X-A', subjectName: "Al-Qur'an Hadis", semester: 'Ganjil 2025/2026', tugasScore: 95, uhScore: 92, utsScore: 94, uasScore: 96, finalScore: 94.3, predicate: 'A', description: 'Sangat baik dalam memahami keautentikan Al-Qur\'an, tajwid, dan analisis sanad-matan hadis.' },
@@ -664,6 +858,16 @@ export function createInitialDatabase(): DatabaseSchema {
       { id: 'grd-8', studentId: 'std-2', nisn: '0084921035', studentName: 'Muhammad Farhan Al-Fatih', className: 'Kelas X-A', subjectName: 'Matematika', semester: 'Ganjil 2025/2026', tugasScore: 90, uhScore: 87, utsScore: 89, uasScore: 91, finalScore: 89.3, predicate: 'B', description: 'Pemahaman konsep aljabar dan logaritma sangat baik.' },
       { id: 'grd-9', studentId: 'std-3', nisn: '0084921036', studentName: 'Siti Aisyah Humaira', className: 'Kelas X-A', subjectName: "Al-Qur'an Hadis", semester: 'Ganjil 2025/2026', tugasScore: 91, uhScore: 89, utsScore: 90, uasScore: 92, finalScore: 90.5, predicate: 'A', description: 'Sangat baik dalam tartil dan penguasaan materi kemukjizatan Al-Qur\'an.' },
       { id: 'grd-10', studentId: 'std-4', nisn: '0084921037', studentName: 'Ahmad Zaki Mubarak', className: 'Kelas X-A', subjectName: "Al-Qur'an Hadis", semester: 'Ganjil 2025/2026', tugasScore: 86, uhScore: 84, utsScore: 85, uasScore: 88, finalScore: 85.8, predicate: 'B', description: 'Baik dalam menguraikan sejarah kodifikasi Al-Qur\'an.' },
+      { id: 'grd-11', studentId: 'std-9', nisn: '0084921042', studentName: 'Zahra Amalia Fitri', className: 'Kelas X-B', subjectName: 'Fisika', semester: 'Ganjil 2025/2026', tugasScore: 92, uhScore: 90, utsScore: 89, uasScore: 93, finalScore: 91.0, predicate: 'A', description: 'Unggul dalam analisis eksperimen kinematika dan dinamika gerak.' },
+      { id: 'grd-12', studentId: 'std-9', nisn: '0084921042', studentName: 'Zahra Amalia Fitri', className: 'Kelas X-B', subjectName: 'Kimia', semester: 'Ganjil 2025/2026', tugasScore: 90, uhScore: 88, utsScore: 91, uasScore: 92, finalScore: 90.3, predicate: 'A', description: 'Sangat baik dalam stoikiometri dan ikatan kimia dasar.' },
+      { id: 'grd-13', studentId: 'std-10', nisn: '0084921043', studentName: 'Ilham Nur Wahid', className: 'Kelas X-B', subjectName: 'Informatika', semester: 'Ganjil 2025/2026', tugasScore: 95, uhScore: 92, utsScore: 93, uasScore: 96, finalScore: 94.0, predicate: 'A', description: 'Sangat mahir dalam algoritma pemrograman terstruktur.' },
+      { id: 'grd-14', studentId: 'std-11', nisn: '0074921044', studentName: 'Rania Salsabila Putri', className: 'Kelas XI-MIPA 1', subjectName: 'Biologi', semester: 'Ganjil 2025/2026', tugasScore: 93, uhScore: 91, utsScore: 92, uasScore: 94, finalScore: 92.5, predicate: 'A', description: 'Sangat baik dalam memahami struktur sel, jaringan, dan sistem organ.' },
+      { id: 'grd-15', studentId: 'std-11', nisn: '0074921044', studentName: 'Rania Salsabila Putri', className: 'Kelas XI-MIPA 1', subjectName: 'Matematika Peminatan', semester: 'Ganjil 2025/2026', tugasScore: 90, uhScore: 88, utsScore: 89, uasScore: 91, finalScore: 89.5, predicate: 'B', description: 'Terampil menyelesaikan persamaan trigonometri dan polinomial.' },
+      { id: 'grd-16', studentId: 'std-12', nisn: '0074921045', studentName: 'Muhammad Hafidz Qurani', className: 'Kelas XI-Keagamaan', subjectName: 'Ushul Fikih', semester: 'Ganjil 2025/2026', tugasScore: 96, uhScore: 95, utsScore: 94, uasScore: 97, finalScore: 95.5, predicate: 'A', description: 'Penguasaan kaidah ushuliyyah dan istinbath hukum sangat mendalam.' },
+      { id: 'grd-17', studentId: 'std-12', nisn: '0074921045', studentName: 'Muhammad Hafidz Qurani', className: 'Kelas XI-Keagamaan', subjectName: 'Ilmu Tafsir', semester: 'Ganjil 2025/2026', tugasScore: 95, uhScore: 93, utsScore: 94, uasScore: 96, finalScore: 94.5, predicate: 'A', description: 'Mampu membedakan manhaj tafsir bil ma\'tsur dan bir ra\'yi secara akurat.' },
+      { id: 'grd-18', studentId: 'std-13', nisn: '0064921046', studentName: 'Aulia Rahman Siddiq', className: 'Kelas XII-MIPA 1', subjectName: 'Fisika', semester: 'Ganjil 2025/2026', tugasScore: 91, uhScore: 89, utsScore: 92, uasScore: 94, finalScore: 91.5, predicate: 'A', description: 'Sangat baik dalam rangkaian listrik arus bolak-balik dan induksi elektromagnetik.' },
+      { id: 'grd-19', studentId: 'std-14', nisn: '0064921047', studentName: 'Najwa Shihab Al-Bayan', className: 'Kelas XII-IPS 1', subjectName: 'Ekonomi', semester: 'Ganjil 2025/2026', tugasScore: 94, uhScore: 92, utsScore: 93, uasScore: 95, finalScore: 93.5, predicate: 'A', description: 'Sangat kompeten dalam akuntansi perusahaan jasa, dagang, dan ekonomi syariah.' },
+      { id: 'grd-20', studentId: 'std-14', nisn: '0064921047', studentName: 'Najwa Shihab Al-Bayan', className: 'Kelas XII-IPS 1', subjectName: 'Sosiologi', semester: 'Ganjil 2025/2026', tugasScore: 91, uhScore: 90, utsScore: 90, uasScore: 92, finalScore: 90.8, predicate: 'A', description: 'Kritis dan objektif dalam menganalisis perubahan sosial masyarakat.' },
     ],
     schedules: [
       { id: 'sch-1', day: 'Senin', startTime: '07:00', endTime: '08:40', subjectName: 'Matematika', className: 'Kelas X-A', teacherName: 'Hendra Kusuma, S.Pd., M.Si', room: 'R.101', colorDot: 'emerald' },
@@ -680,6 +884,14 @@ export function createInitialDatabase(): DatabaseSchema {
       { id: 'sch-12', day: 'Jumat', startTime: '07:00', endTime: '08:40', subjectName: "Tahfidz Al-Qur'an", className: 'Kelas X-A', teacherName: 'Ustadz Syarif Hidayatullah, Al-Hafidz', room: 'Masjid Al-Bayan', colorDot: 'emerald' },
       { id: 'sch-13', day: 'Jumat', startTime: '09:00', endTime: '10:40', subjectName: 'Informatika', className: 'Kelas X-A', teacherName: 'Ilham Maulana, S.Kom', room: 'Lab Komputer', colorDot: 'purple' },
       { id: 'sch-14', day: 'Sabtu', startTime: '07:00', endTime: '08:40', subjectName: 'Ushul Fikih', className: 'Kelas XI-Keagamaan', teacherName: 'Ustadz H. Zainuddin, Lc.', room: 'R.204', colorDot: 'amber' },
+      { id: 'sch-15', day: 'Senin', startTime: '07:00', endTime: '08:40', subjectName: 'Fisika', className: 'Kelas X-B', teacherName: 'Bambang Suryono, S.Si., M.Pd', room: 'R.102', colorDot: 'emerald' },
+      { id: 'sch-16', day: 'Senin', startTime: '08:50', endTime: '10:30', subjectName: 'Informatika', className: 'Kelas X-B', teacherName: 'Ilham Maulana, S.Kom', room: 'Lab Komputer', colorDot: 'blue' },
+      { id: 'sch-17', day: 'Selasa', startTime: '07:00', endTime: '08:40', subjectName: 'Ekonomi', className: 'Kelas X-C', teacherName: 'Taufik Hidayat, S.E., M.M.', room: 'R.103', colorDot: 'amber' },
+      { id: 'sch-18', day: 'Senin', startTime: '07:00', endTime: '08:40', subjectName: 'Biologi', className: 'Kelas XI-MIPA 1', teacherName: 'Dr. Rina Wulandari, M.Pd', room: 'Lab Biologi', colorDot: 'emerald' },
+      { id: 'sch-19', day: 'Senin', startTime: '08:50', endTime: '10:30', subjectName: 'Matematika Peminatan', className: 'Kelas XI-MIPA 1', teacherName: 'Hendra Kusuma, S.Pd., M.Si', room: 'R.201', colorDot: 'purple' },
+      { id: 'sch-20', day: 'Senin', startTime: '07:00', endTime: '08:40', subjectName: 'Ilmu Tafsir', className: 'Kelas XI-Keagamaan', teacherName: 'Ustadz H. Muhammad Ridwan, Lc., M.Ag', room: 'R.204', colorDot: 'emerald' },
+      { id: 'sch-21', day: 'Senin', startTime: '07:00', endTime: '08:40', subjectName: 'Fisika', className: 'Kelas XII-MIPA 1', teacherName: 'Bambang Suryono, S.Si., M.Pd', room: 'R.301', colorDot: 'blue' },
+      { id: 'sch-22', day: 'Senin', startTime: '08:50', endTime: '10:30', subjectName: 'Ekonomi', className: 'Kelas XII-IPS 1', teacherName: 'Taufik Hidayat, S.E., M.M.', room: 'R.303', colorDot: 'amber' },
     ],
     forums: [
       {
@@ -841,6 +1053,8 @@ export function createInitialDatabase(): DatabaseSchema {
     activityLogs: initialActivityLogs,
     backupHistory: initialBackupHistory,
   };
+  syncAllTeacherAccounts(dbInit);
+  return dbInit;
 }
 
 let cachedDb: DatabaseSchema | null = null;
@@ -952,6 +1166,93 @@ export function getDb(): DatabaseSchema {
       }
       if (!Array.isArray(cachedDb.backupHistory)) {
         cachedDb.backupHistory = initialBackupHistory;
+        changed = true;
+      }
+      // Ensure multi-class grades, schedules, and attendance are populated on existing DB files
+      if (Array.isArray(cachedDb.grades) && !cachedDb.grades.some((g) => g.id === 'grd-11')) {
+        const fresh = createInitialDatabase();
+        for (const grd of fresh.grades) {
+          if (!cachedDb.grades.some((g) => g.id === grd.id)) {
+            cachedDb.grades.push(grd);
+            changed = true;
+          }
+        }
+        for (const sch of fresh.schedules) {
+          if (!cachedDb.schedules.some((s) => s.id === sch.id)) {
+            cachedDb.schedules.push(sch);
+            changed = true;
+          }
+        }
+        for (const att of fresh.attendance) {
+          if (!cachedDb.attendance.some((a) => a.id === att.id)) {
+            cachedDb.attendance.push(att);
+            changed = true;
+          }
+        }
+      }
+      // Ensure student names are unique so each student can log in with their own name & password
+      if (Array.isArray(cachedDb.students)) {
+        const seenStudentNames = new Set<string>();
+        const extraMidsL = ['Arif', 'Bagus', 'Cahya', 'Dharma', 'Faris', 'Ghalib', 'Hanif', 'Ihsan', 'Jauhar', 'Kamil', 'Latif', 'Mansur'];
+        const extraMidsP = ['Amalia', 'Balqis', 'Dahlia', 'Farhana', 'Ghina', 'Hana', 'Inayah', 'Jihan', 'Kamila', 'Luthfiyah', 'Marwa', 'Naila'];
+        cachedDb.students.forEach((st, idx) => {
+          const clean = st.name.replace('Adنان', 'Adnan');
+          if (clean !== st.name) {
+            st.name = clean;
+            changed = true;
+          }
+          if (seenStudentNames.has(st.name.toLowerCase())) {
+            const parts = st.name.split(' ');
+            const mids = st.gender === 'L' ? extraMidsL : extraMidsP;
+            let step = 0;
+            let candidate = st.name;
+            while (seenStudentNames.has(candidate.toLowerCase())) {
+              const mid = mids[(idx + step) % mids.length];
+              candidate =
+                parts.length >= 2 && step < mids.length
+                  ? `${parts[0]} ${mid} ${parts.slice(1).join(' ')}`
+                  : `${st.name} ${step + 2}`;
+              step++;
+            }
+            st.name = candidate;
+            changed = true;
+          }
+          seenStudentNames.add(st.name.toLowerCase());
+        });
+      }
+      // Ensure teacher names are properly capitalized & unique for individual teacher logins
+      if (Array.isArray(cachedDb.teachers)) {
+        const seenTeacherNames = new Set<string>();
+        cachedDb.teachers.forEach((t, idx) => {
+          if (t.name.startsWith('taufik ')) {
+            t.name = t.name.replace(/^taufik /, 'Taufik ');
+            changed = true;
+          }
+          if (seenTeacherNames.has(t.name.toLowerCase())) {
+            t.name = `${t.name} (${idx + 1})`;
+            changed = true;
+          }
+          seenTeacherNames.add(t.name.toLowerCase());
+        });
+      }
+      // Migrate student accounts so username is the student's name and default password is '1234'
+      if (Array.isArray(cachedDb.users)) {
+        for (const u of cachedDb.users) {
+          if (u.role === 'siswa') {
+            if (u.username === 'siswa' || /^\d+$/.test(u.username)) {
+              u.username = u.name;
+              changed = true;
+            }
+            if (verifyPassword('password123', u.passwordHash, u.salt)) {
+              const nextPw = hashPassword('1234');
+              u.passwordHash = nextPw.hash;
+              u.salt = nextPw.salt;
+              changed = true;
+            }
+          }
+        }
+      }
+      if (syncAllTeacherAccounts(cachedDb)) {
         changed = true;
       }
       if (changed) {
